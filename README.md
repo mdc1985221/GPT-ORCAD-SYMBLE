@@ -1,5 +1,9 @@
 # GPT-ORCAD-SYMBLE · 器件符号与 PCB 封装助手
 
+## SM8398A 电源 IC 示例
+
+按典型应用图分组。100 × 100 MIL 外框、Capture Short 引脚和 10 MIL 连接网格。可使用匹配规格书重建 OLB、异形 QFN PCB 封装和 STEP。设计文件及 ZIP 路径使用 ASCII。[预览和重建方法](examples/SM8398A/README.md)
+
 <!-- standard-smd-20261126 -->
 ## 2026-11-26：常用贴片库与阻容符号
 

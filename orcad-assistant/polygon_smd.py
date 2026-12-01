@@ -8,8 +8,9 @@ def area(poly):return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(poly,poly[1:]+p
 def validate(spec):
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
+    from footprint_naming import USER_LIBRARY_NAMES
     if spec.get('kind')!='polygon_smd' or spec.get('revision')!=1:raise ValueError('异形封装版本无效')
-    if not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',spec['name']):raise ValueError('异形封装名称无效')
+    if spec['name'] not in USER_LIBRARY_NAMES and not re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',spec['name']):raise ValueError('异形封装名称无效')
     if len(spec['body'])!=2 or any(not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0 for v in spec['body']):raise ValueError('本体尺寸无效')
     if not isinstance(spec.get('height_max'),(float,int)) or not 0<spec['height_max']<100:raise ValueError('最大高度无效')
     ids=set();coppers=[]
@@ -69,7 +70,12 @@ def svg(spec,layers=('copper','mask','paste'),numbers=True):
     x0=min(v[0] for v in ext)-.8;x1=max(v[0] for v in ext)+.8;y0=-max(v[1] for v in ext)-.8;y1=-min(v[1] for v in ext)+.8
     viewbox=f'{x0} {y0} {x1-x0} {y1-y0}'
     chunks=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}" style="width:100%;height:100%;background:#fafcff">']
-    if spec.get('draw_body',True):chunks.append(f'<rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" fill="#eef1f8" stroke="#99a5b8" stroke-width=".015"/>')
+    if spec.get('draw_body', True):
+        if 'assembly_outline' in spec:
+            outline = ' '.join(f'{x},{-y}' for x, y in spec['assembly_outline'])
+            chunks.append(f'<polygon points="{outline}" fill="#eef1f8" stroke="#99a5b8" stroke-width=".10"/>')
+        else:
+            chunks.append(f'<rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" fill="#eef1f8" stroke="#99a5b8" stroke-width=".015"/>')
     for layer in layers:
         for pad in spec['pads']:
             for contour in pad[layer]:
@@ -78,18 +84,20 @@ def svg(spec,layers=('copper','mask','paste'),numbers=True):
     if numbers:
         for p in spec['pads']:
             x,y=p['xy'];chunks.append(f'<text x="{x}" y="{-y}" font-size=".105" text-anchor="middle" dominant-baseline="central" fill="#fff">{p["id"]}</text>')
-    if spec.get('family')!='connector':chunks.append('<circle cx="-1.9" cy="-1.5" r=".045" fill="#db893f"/>')
+    if 'silkscreen_segments' in spec and (spec.get('standard_recipe',{}).get('style') == 'gullwing' or spec.get('render_silkscreen')):
+        for (x, y), (end_x, end_y) in spec['silkscreen_segments']:
+            chunks.append(f'<line x1="{x}" y1="{-y}" x2="{end_x}" y2="{-end_y}" stroke="#db893f" stroke-width=".10"/>')
+    elif spec.get('family') not in ('connector','standard_smd'):chunks.append('<circle cx="-1.9" cy="-1.5" r=".045" fill="#db893f"/>')
     chunks.append('</svg>')
     return ''.join(chunks)
 
 def preview(spec,output):
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     title=html.escape(spec['name']);blocks=''.join(f'<section><h2>{label}</h2><div style="height:470px">{svg(spec,layers)}</div></section>' for label,layers in [('铜 / 阻焊 / 锡膏叠加',('copper','mask','paste')),('铜焊盘',('copper',)),('阻焊开口',('mask',)),('锡膏开口',('paste',))])
-    if spec.get('family') in ('mosfet','standard_smd'):
-        family_label='常用贴片' if spec.get('family')=='standard_smd' else 'MOSFET'
+    if spec.get('family') in ('mosfet','standard_smd') or spec.get('package_label'):
         notes=''.join(f'<li>{html.escape(str(n))}</li>' for n in spec.get('notes',[])+spec.get('needs',[]))
         path=output/(spec['name']+'_preview.html')
-        family='常用贴片' if spec.get('family')=='standard_smd' else 'MOSFET'
+        family=html.escape(spec.get('package_label') or ('常用贴片' if spec.get('family')=='standard_smd' else 'MOSFET'))
         path.write_text(f'<!doctype html><meta charset="utf-8"><title>{title}</title><style>body{{font:15px Segoe UI,Microsoft YaHei,sans-serif;background:#f2f5fa;color:#24344c;margin:32px}}main{{max-width:1150px;margin:auto}}.grid{{display:grid;grid-template-columns:1fr 1fr;gap:20px}}section{{background:white;padding:18px;border-radius:14px}}li,p{{line-height:1.8}}</style><main><h1>{title} · {family}</h1><p>PCB 顶视 · mm · 蓝=铜，绿=阻焊开口，橙=锡膏。{len(spec["pads"])} 个电气焊盘；端子与 PCB 铜焊盘分别建模。目标设计及工艺尚待验收。</p><div class="grid">{blocks}</div><ul>{notes}</ul></main>',encoding='utf8')
         return str(path)
     if spec.get('family')=='connector':

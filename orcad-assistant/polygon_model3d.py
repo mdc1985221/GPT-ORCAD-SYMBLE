@@ -23,7 +23,7 @@ def plan(spec,options):
         polys.append(p)
     return dict(revision=1,kind='polygon_smd',name=spec['name'],units='mm',body=spec['body'],total_height=total,
         terminal_profile=ref,pads=[(p['id'],*p['xy']) for p in spec['pads']],optical=None,
-        family=spec.get('family','qfn'),approximation=ref['notice'],dimension_source=options.get('dimension_source','TI p46 package terminal dimensions'))
+        family=spec.get('family','qfn'),approximation=ref['notice'],dimension_source=options.get('dimension_source',ref.get('dimension_source','TI p46 package terminal dimensions')))
 
 def generate(folder):
     import cadquery as cq

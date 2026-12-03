@@ -3,6 +3,45 @@ import copy,hashlib,json,math
 from pathlib import Path
 BASE=Path(__file__).parent
 
+# The dimension letters are tied to this drawing revision. Other inductor
+# PDFs can use different conventions for their land-pattern dimensions.
+SHC1040_SOURCE = {
+    'file': 'SHC1040-1R5M.pdf',
+    'sha256': 'b20775f06037d7687271ffb2262496669f0aba7e736366d91bf59ea3cd1c19e1',
+    'mechanical_page': 1,
+    'land_page': 1,
+}
+
+
+def reviewed_pdf_project(path):
+    """Select a verified passive template for a matched PDF revision."""
+    path = Path(path)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != SHC1040_SOURCE['sha256']:
+        return None
+    f, g, h = 13.0, 4.0, 6.0
+    notes = (
+        '第 1 页推荐焊盘 F=13、G=4、H=6 mm，铜焊盘各 (F−H)/2 × G，'
+        '内间距为 H。图中两个端子无编号，本项目约定 PCB 顶视左 1、右 2。'
+        '机械图 A=10.1±0.3、B=11.6 Max、C=4.0 Max、D=6.0±0.5、E=2.5±0.5 mm。'
+        '3D 以 B 和 C 的最大值作为包络，以 A、D、E 的标称值建模。'
+        '端子金属厚度和外壳圆角为外观近似。'
+    )
+    recipe = dict(
+        device='SHC1040-1R5M', footprint='SHC1040_1R5M', manufacturer='',
+        category='inductor', style='molded_inductor', source=SHC1040_SOURCE, notes=notes,
+        body=[11.6, 10.1], body_max=[11.6, 10.4], model_height=4.0,
+        height_min=0, height_max=4.0, pad=[(f-h)/2, g], gap=h,
+        terminal=dict(bottom_length=2.5, width=6.0, thickness=.15),
+    )
+    spec = specification(recipe, path)
+    spec['package_label'] = '贴片功率电感'
+    spec['needs'] = []
+    result = project(recipe, spec)
+    result['pcb']['sources'] = spec['sources']
+    for pin in result['pins']:
+        pin.update(page=1, source=spec['source_pdf'], raw='机械图及推荐焊盘图，脚号按顶视左右约定')
+    return result
+
 def catalog():
     return json.loads((BASE/'templates/standard_smd/catalog.json').read_text(encoding='utf8'))['parts']
 
@@ -25,11 +64,34 @@ def rect(x,y,w,h):
     return [[round(x-w/2,6),round(y-h/2,6)],[round(x+w/2,6),round(y-h/2,6)],
             [round(x+w/2,6),round(y+h/2,6)],[round(x-w/2,6),round(y+h/2,6)]]
 
+def inductor_silkscreen(body_max, pads):
+    """Round the two ends of each rail and stop above or below the pads."""
+    # Keep 0.20 mm between the 0.10 mm stroke edge and the pad openings.
+    # The extra 0.001 mm covers coordinate quantization in native files.
+    pad_edge = max(abs(y) for pad in pads for layer in ('copper', 'mask')
+                   for contour in pad[layer] for _, y in contour)
+    gap_edge = pad_edge + .251
+    half_x = body_max[0] / 2 + .20
+    half_y = max(body_max[1] / 2 + .20, gap_edge + .20)
+    radius = min(.50, half_x / 2, (half_y - gap_edge) / 2)
+    right = [(half_x, gap_edge)]
+    for step in range(7):
+        angle = step * math.pi / 12
+        right.append((half_x - radius + radius * math.cos(angle),
+                      half_y - radius + radius * math.sin(angle)))
+    upper = right + [(-x, y) for x, y in reversed(right)]
+    return [
+        [[round(x, 5), round(sign * y, 5)], [round(end_x, 5), round(sign * end_y, 5)]]
+        for sign in (1, -1)
+        for (x, y), (end_x, end_y) in zip(upper, upper[1:])
+    ]
+
+
 def specification(recipe,source):
     from footprint_naming import validate
     source=Path(source).resolve()
     if hashlib.sha256(source.read_bytes()).hexdigest()!=recipe['source']['sha256']:raise ValueError('规格书版本与核对过的贴片规则不一致')
-    name=recipe['device']+'_RF';validate(name)
+    name = recipe.get('footprint', recipe['device'] + '_RF');validate(name)
     pw,ph=recipe['pad'];gap=recipe['gap'];offset=(gap+pw)/2
     if min(pw,ph,gap,recipe['model_height'])<=0:raise ValueError('贴片尺寸无效')
     pads=[]
@@ -42,12 +104,17 @@ def specification(recipe,source):
     if recipe['category']=='diode':
         x=-(gap+2*pw)/2-.25;lines.append([[x,-ph/2-.15],[x,ph/2+.15]])
     notes=['铜焊盘尺寸来自对应原厂推荐图；矩形铜角、阻焊每侧+0.05mm、锡膏每边内缩0.03mm、丝印及Courtyard为工具工艺预设，尚待板厂与装配验收。',recipe['notes']]
+    inductor = recipe['category'] == 'inductor'
+    if inductor:
+        lines = inductor_silkscreen(recipe['body_max'], pads)
+        silk_note = '电感丝印为上下两条圆角轮廓，左右焊盘处断开。线宽 0.10 mm，与铜和阻焊开口净距至少 0.20 mm。'
+        notes.append(silk_note)
     return dict(kind='polygon_smd',family='standard_smd',revision=1,name=name,label=recipe['device'],
         manufacturer=recipe['manufacturer'],body=recipe['body'],body_max=recipe['body_max'],
         height_min=recipe['height_min'],height_nominal=recipe['model_height'],height_max=recipe['height_max'],
         height_selection='nominal' if recipe['category']=='resistor' else 'maximum_envelope' if recipe['category'] in ('capacitor','inductor') else 'documented_typ_or_range_midpoint',
-        courtyard_excess=.25,pads=pads,silkscreen_segments=lines,
-        sources=[dict(page=recipe['source']['mechanical_page'],field='mechanical',text=recipe['notes']),dict(page=recipe['source']['land_page'],field='recommended copper',text=f'pad {pw}x{ph}mm; inner gap {gap}mm; {recipe["source"]["url"]}')],
+        courtyard_excess=.25,pads=pads,silkscreen_segments=lines,render_silkscreen=inductor,
+        sources=[dict(page=recipe['source']['mechanical_page'],field='mechanical',text=recipe['notes']),dict(page=recipe['source']['land_page'],field='recommended copper',text=f'pad {pw}x{ph}mm; inner gap {gap}mm; {recipe["source"].get("url", recipe["source"]["file"])}')],
         notes=notes,needs=['板厂焊接工艺与目标工程验收；同尺寸不同系列须重新核对规格书'],
         source_pdf=str(source),source_pdf_sha256=recipe['source']['sha256'],standard_recipe=copy.deepcopy(recipe))
 
@@ -115,6 +182,15 @@ def generate(folder):
         winding=box(-l*.44,-w*.44,flange,l*.44,w*.44,h-flange).cut(core)
         put('FERRITE_LOWER_APPROX',body,[.16,.16,.17]);put('FERRITE_UPPER_APPROX',top,[.18,.18,.20]);put('CORE_APPROX',core,[.12,.12,.13]);put('WINDING_COATING_APPROX',winding,[.10,.095,.085])
         put('TERMINAL_1',box(-l/2,-tw/2,0,-l/2+term,tw/2,thick),metal);put('TERMINAL_2',box(l/2-term,-tw/2,0,l/2,tw/2,thick),metal)
+    elif r['style'] == 'molded_inductor':
+        corner = .35
+        body = cq.Workplane('XY').box(l, w, h, centered=(True, True, False)).edges('|Z').fillet(corner).val()
+        terminal = box(l/2-t['bottom_length'], -t['width']/2, 0, l/2, t['width']/2, t['thickness'])
+        for number, x, _ in p['pads']:
+            metal_solid = terminal if x > 0 else terminal.mirror('YZ')
+            body = body.cut(metal_solid)
+            put('TERMINAL_' + number, metal_solid, metal)
+        put('MOLDED_BODY_APPROX', body, [.16, .16, .17])
     else:
         thick=t['thickness'];bottom=t['bottom_length'];top=t['top_length']
         edge=min(.06,w*.06,h*.10)

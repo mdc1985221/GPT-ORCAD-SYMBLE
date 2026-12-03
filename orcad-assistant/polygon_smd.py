@@ -67,6 +67,12 @@ def native_assets(spec):
 def svg(spec,layers=('copper','mask','paste'),numbers=True):
     colors=dict(copper='#4f7bb0',mask='#439c71',paste='#e17b50');w,h=spec['body']
     ext=[v for pad in spec['pads'] for layer in ('copper','mask','paste') for contour in pad[layer] for v in contour]
+    show_silk = spec.get('standard_recipe', {}).get('style') == 'gullwing' or spec.get('render_silkscreen')
+    silk = spec.get('silkscreen_segments', []) if show_silk else []
+    if silk:
+        ext.extend(point for segment in silk for point in segment)
+        if spec.get('draw_body', True):
+            ext.extend(spec.get('assembly_outline', [(-w/2, -h/2), (w/2, h/2)]))
     x0=min(v[0] for v in ext)-.8;x1=max(v[0] for v in ext)+.8;y0=-max(v[1] for v in ext)-.8;y1=-min(v[1] for v in ext)+.8
     viewbox=f'{x0} {y0} {x1-x0} {y1-y0}'
     chunks=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{viewbox}" style="width:100%;height:100%;background:#fafcff">']
@@ -84,9 +90,9 @@ def svg(spec,layers=('copper','mask','paste'),numbers=True):
     if numbers:
         for p in spec['pads']:
             x,y=p['xy'];chunks.append(f'<text x="{x}" y="{-y}" font-size=".105" text-anchor="middle" dominant-baseline="central" fill="#fff">{p["id"]}</text>')
-    if 'silkscreen_segments' in spec and (spec.get('standard_recipe',{}).get('style') == 'gullwing' or spec.get('render_silkscreen')):
-        for (x, y), (end_x, end_y) in spec['silkscreen_segments']:
-            chunks.append(f'<line x1="{x}" y1="{-y}" x2="{end_x}" y2="{-end_y}" stroke="#db893f" stroke-width=".10"/>')
+    if show_silk and 'silkscreen_segments' in spec:
+        for (x, y), (end_x, end_y) in silk:
+            chunks.append(f'<line x1="{x}" y1="{-y}" x2="{end_x}" y2="{-end_y}" stroke="#db893f" stroke-width=".10" stroke-linecap="round"/>')
     elif spec.get('family') not in ('connector','standard_smd'):chunks.append('<circle cx="-1.9" cy="-1.5" r=".045" fill="#db893f"/>')
     chunks.append('</svg>')
     return ''.join(chunks)

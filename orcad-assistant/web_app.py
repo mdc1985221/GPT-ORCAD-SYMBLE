@@ -137,19 +137,24 @@ class Workspace:
                             project = core.load_project(path)
                             pcb_workflow.enrich_project(project)
                         else:
-                            pins = core.extract_pdf(path,progress,package=data.get('package')) if suffix=='.pdf' else core.import_csv(path)
-                            project = core.new_project()
-                            project.update(device=path.stem.split('_')[0],pins=pins,sources=[core.source_record(path)])
-                            if data.get('package'):project['selected_package']=data['package']
-                            project['parts'] = {p.get('part','A'):'导入单元' for p in pins}
-                            core.auto_layout(project)
+                            project = None
                             if suffix=='.pdf':
-                                progress('正在读取 PCB 尺寸及来源…')
-                                project['pcb'] = pcb_workflow.inspect_pdf(path,pins)
-                                if project['pcb'].get('spec'):
-                                    project['footprint'] = project['pcb']['spec']['name']
-                                    if project['footprint']!='DEVICE': project['device'] = project['footprint']
-                                    project['expected_count'] = len(pins)
+                                from standard_smd import reviewed_pdf_project
+                                project = reviewed_pdf_project(path)
+                            if project is None:
+                                pins = core.extract_pdf(path,progress,package=data.get('package')) if suffix=='.pdf' else core.import_csv(path)
+                                project = core.new_project()
+                                project.update(device=path.stem.split('_')[0],pins=pins,sources=[core.source_record(path)])
+                                if data.get('package'):project['selected_package']=data['package']
+                                project['parts'] = {p.get('part','A'):'导入单元' for p in pins}
+                                core.auto_layout(project)
+                                if suffix=='.pdf':
+                                    progress('正在读取 PCB 尺寸及来源…')
+                                    project['pcb'] = pcb_workflow.inspect_pdf(path,pins)
+                                    if project['pcb'].get('spec'):
+                                        project['footprint'] = project['pcb']['spec']['name']
+                                        if project['footprint']!='DEVICE': project['device'] = project['footprint']
+                                        project['expected_count'] = len(pins)
                         with self.lock:
                             self.snapshot()
                             self.project = project

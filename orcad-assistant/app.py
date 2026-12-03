@@ -394,6 +394,11 @@ class Assistant(tk.Tk):
             return
         def work(progress):
             try:
+                if Path(path).suffix.lower() == '.pdf':
+                    from standard_smd import reviewed_pdf_project
+                    project = reviewed_pdf_project(path)
+                    if project is not None:
+                        return project
                 pins = core.extract_pdf(path, progress) if Path(path).suffix.lower() == '.pdf' else core.import_csv(path)
             except Exception as exc:
                 try:

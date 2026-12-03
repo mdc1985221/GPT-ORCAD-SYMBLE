@@ -1,4 +1,8 @@
-# GPT-ORCAD-SYMBLE · 器件符号与 PCB 封装助手
+# symble-foot print-auto · 器件符号与 PCB 封装助手
+
+## SHC1040-1R5M 贴片功率电感
+
+导入已核对版本的 PDF 时，自动选择两端贴片电感模板并显示原理符号和 PCB 预览。电感模板沿本体绘制圆角丝印，焊盘处留缺口。核对 PCB 参数后生成，并用“下载 Cadence 库”取得设计 ZIP。[样例与验证范围](examples/SHC1040-1R5M/README.md)
 
 ## SM8398A 电源 IC 示例
 

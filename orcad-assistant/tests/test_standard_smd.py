@@ -9,6 +9,27 @@ class StandardSmdTests(unittest.TestCase):
   _,r,_=self.fixture('R0402_CRCW');_,c,_=self.fixture('C0402_VJ');self.assertNotEqual(r['pads'][0]['copper'],c['pads'][0]['copper']);self.assertEqual(c['height_selection'],'maximum_envelope')
   rec,s,_=self.fixture('L_SRN2012T_4R7K');self.assertEqual(rec['pad'],[1.02,1.78]);self.assertAlmostEqual(2*rec['pad'][0]+rec['gap'],2.80)
   self.assertEqual(len(polygon_smd.validate(s)),2)
+ def test_inductor_silkscreen_wraps_around_pad_openings(self):
+  from shapely.geometry import LineString, Polygon
+  from shapely.ops import linemerge
+  for recipe in sm.catalog():
+   if recipe['category'] != 'inductor':
+    continue
+   with self.subTest(device=recipe['device']):
+    _, spec, _ = self.fixture(recipe['device'])
+    segments = [LineString(segment) for segment in spec['silkscreen_segments']]
+    rails = list(linemerge(segments).geoms)
+    self.assertEqual(len(rails), 2)
+    self.assertEqual(sum(rail.bounds[1] > 0 for rail in rails), 1)
+    for rail in rails:
+     self.assertFalse(rail.is_ring)
+     self.assertLess(rail.bounds[0], -spec['body_max'][0] / 2)
+     self.assertGreater(rail.bounds[2], spec['body_max'][0] / 2)
+    for pad in spec['pads']:
+     for layer in ('copper', 'mask'):
+      for contour in pad[layer]:
+       self.assertGreaterEqual(min(Polygon(contour).distance(rail) for rail in rails) - .05, .20)
+    self.assertEqual(polygon_smd.svg(spec).count('stroke="#db893f"'), len(segments))
  def test_changed_source_rejected_and_height_not_silently_overridden(self):
   r,s,path=self.fixture('C0603_VJ');path.write_bytes(b'%PDF-new-version')
   with self.assertRaises(ValueError):sm.specification(r,path)

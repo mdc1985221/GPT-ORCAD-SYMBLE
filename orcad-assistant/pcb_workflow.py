@@ -87,7 +87,7 @@ def enrich_project(project):
         project['generated']=None
 
 
-def inspect_pdf(path, pins):
+def inspect_pdf(path, pins, package=None):
     from connector_profile import profile as connector_profile
     connector=connector_profile(path)
     if connector:return connector['pcb']
@@ -106,6 +106,9 @@ def inspect_pdf(path, pins):
     with fitz.open(path) as doc:
         texts=[p.get_text() for p in doc]
     text='\n'.join(texts)
+    if package and not (package.upper() == 'CSP' and re.search(r'\bSC8238\b', text)):
+        result['needs'] = [f'请按 {package} 封装图核对并填写 PCB 尺寸']
+        return result
     height=extract_height(texts)
     if re.search(r'\bGC5613\b',text,re.I):
         result=inspect_gc5613_csp(texts,pins)

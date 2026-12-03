@@ -31,6 +31,9 @@ class Workspace:
         self.history = []
         self.job = dict(busy=False, message='准备就绪', error='',progress=0)
         self.reference = None
+        self.pending_pin_pdf = None
+        self.pending_package_pdf = None
+        self.pending_pin_package = None
         self.lock = threading.RLock()
         self.library = library_manager.Library(STATE/'library',STATE/'output')
         history_roots=[('当前工作区',STATE/'output'),('历史验证样例',BASE.parent/'review')]
@@ -73,6 +76,9 @@ class Workspace:
             return dict(layout_template=core.layout_rule(self.project),pcb_preview=pcb_preview, pcb_presentation=style, project=self.project, issues=pending, sections=sections,
                         library_categories=library_manager.CATEGORIES, library_suggestion=library_manager.suggest_category(self.project),
                         job=self.job, reference=self.reference, preview_error=error, environment=self.env,
+                        import_recovery=dict(id=self.pending_pin_pdf.parent.name, name=self.pending_pin_pdf.name,
+                                             package=self.pending_pin_package) if self.pending_pin_pdf else None,
+                        import_package=self.pending_package_pdf and self.pending_package_pdf[1],
                         model3d_available=self.model3d_available(),model3d_item=getattr(self,'last_model3d_item',None),imported_library_item=getattr(self,'imported_library_item',None))
 
     def model3d_available(self):
@@ -111,15 +117,32 @@ class Workspace:
             if action=='datasheet-backfill':
                 self.datasheet_backfill=self.datasheets.backfill(self.library,self.history_catalog)
                 return self.view()
-            if action in ('import', 'reference'):
-                suffix = Path(data['name']).suffix.lower()
+            if action in ('import', 'reference', 'import-package'):
+                package = data.get('package')
+                if action == 'import-package':
+                    if not self.pending_package_pdf:
+                        raise ValueError('没有待选择封装的 PDF')
+                    path, choices = self.pending_package_pdf
+                    if data.get('id') != choices['id'] or package not in {option['name'] for option in choices['options']}:
+                        raise ValueError('封装选项已变化，请从当前页面选择')
+                    suffix = '.pdf'
+                else:
+                    suffix = Path(data['name']).suffix.lower()
                 allowed = ('.png','.jpg','.jpeg','.bmp','.webp') if action=='reference' else ('.pdf','.csv','.json')
                 if suffix not in allowed:
                     raise ValueError('不支持的文件类型')
-                folder = STATE / 'imports' / uuid.uuid4().hex
-                folder.mkdir(parents=True)
-                path = folder / Path(data['name'].replace('\\','/')).name
-                path.write_bytes(base64.b64decode(data['content'], validate=True))
+                recovery_pdf = None
+                if 'pin_pdf_id' in data:
+                    if (action != 'import' or suffix != '.csv' or not self.pending_pin_pdf
+                            or data['pin_pdf_id'] != self.pending_pin_pdf.parent.name):
+                        raise ValueError('待补引脚的 PDF 已变化，请从当前页面重新选择 CSV')
+                    recovery_pdf = self.pending_pin_pdf
+                    package = self.pending_pin_package
+                if action != 'import-package':
+                    folder = STATE / 'imports' / uuid.uuid4().hex
+                    folder.mkdir(parents=True)
+                    path = folder / Path(data['name'].replace('\\','/')).name
+                    path.write_bytes(base64.b64decode(data['content'], validate=True))
                 if action=='reference':
                     part = data.get('part','A')
                     pins = copy.deepcopy([p for p in self.project['pins'] if p.get('part','A')==part])
@@ -132,6 +155,10 @@ class Workspace:
                             self.reference = dict(result=result,part=part)
                     self.start(work)
                 else:
+                    if recovery_pdf is None:
+                        self.pending_pin_pdf = None
+                    if action == 'import':
+                        self.pending_package_pdf = None
                     def work(progress):
                         if suffix=='.json':
                             project = core.load_project(path)
@@ -142,15 +169,32 @@ class Workspace:
                                 from standard_smd import reviewed_pdf_project
                                 project = reviewed_pdf_project(path)
                             if project is None:
-                                pins = core.extract_pdf(path,progress,package=data.get('package')) if suffix=='.pdf' else core.import_csv(path)
+                                try:
+                                    pins = core.extract_pdf(path,progress,package=package) if suffix=='.pdf' else core.import_csv(path)
+                                except core.PackageSelectionRequired as exc:
+                                    with self.lock:
+                                        self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
+                                                                               options=exc.options))
+                                    raise
+                                except core.PinTableNotFound:
+                                    with self.lock:
+                                        self.pending_package_pdf = None
+                                        self.pending_pin_pdf = path
+                                        self.pending_pin_package = package
+                                    raise
                                 project = core.new_project()
                                 project.update(device=path.stem.split('_')[0],pins=pins,sources=[core.source_record(path)])
-                                if data.get('package'):project['selected_package']=data['package']
+                                if recovery_pdf:
+                                    project['device'] = recovery_pdf.stem
+                                    project['sources'].insert(0, core.source_record(recovery_pdf))
+                                    project['expected_count'] = len(pins)
+                                if package:
+                                    project['selected_package'] = package
                                 project['parts'] = {p.get('part','A'):'导入单元' for p in pins}
                                 core.auto_layout(project)
-                                if suffix=='.pdf':
+                                if suffix=='.pdf' or recovery_pdf:
                                     progress('正在读取 PCB 尺寸及来源…')
-                                    project['pcb'] = pcb_workflow.inspect_pdf(path,pins)
+                                    project['pcb'] = pcb_workflow.inspect_pdf(recovery_pdf or path,pins,package=package)
                                     if project['pcb'].get('spec'):
                                         project['footprint'] = project['pcb']['spec']['name']
                                         if project['footprint']!='DEVICE': project['device'] = project['footprint']
@@ -159,7 +203,12 @@ class Workspace:
                             self.snapshot()
                             self.project = project
                             self.reference = None
+                            self.pending_pin_pdf = None
+                            self.pending_package_pdf = None
                     self.start(work)
+            elif action in ('dismiss-import-recovery', 'dismiss-import-package'):
+                self.pending_pin_pdf = None
+                self.pending_package_pdf = None
             elif action in ('build','build-all'):
                 project = copy.deepcopy(self.project)
                 env = self.env.copy()
@@ -321,7 +370,10 @@ class Workspace:
                 candidate.pop('model3d_generated',None)
                 self.project = candidate
                 self.save()
-            if action not in ('import','reference','build','build-all','model3d-build'):
+                if action in ('new', 'resume', 'demo', 'library-open'):
+                    self.pending_pin_pdf = None
+                    self.pending_package_pdf = None
+            if action not in ('import','import-package','reference','build','build-all','model3d-build'):
                 self.job = dict(busy=False,message='资料已就绪，待生成' if self.project['pins'] else '准备就绪',error='',progress=0)
             return self.view()
 

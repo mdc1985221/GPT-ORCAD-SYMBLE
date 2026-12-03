@@ -1,10 +1,42 @@
+import base64
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import web_app
 
 
 class WebProgressTests(unittest.TestCase):
+    def test_pdf_package_choice_reuses_upload_and_filters_pins(self):
+        import fitz
+
+        with fitz.open() as document:
+            for section, signal in [('1.3.1. CSP', 'VDD'), ('1.3.2. PLCC', 'VSS')]:
+                page = document.new_page()
+                page.insert_text((40, 50), f'{section}\nPin Descriptions\n1 {signal} Power')
+            pdf = document.tobytes()
+        with tempfile.TemporaryDirectory() as folder, patch.object(web_app, 'STATE', Path(folder)), patch.object(
+            web_app.threading, 'Thread', side_effect=lambda target, daemon: SimpleNamespace(start=target)
+        ):
+            workspace = web_app.Workspace()
+            workspace.action({'action': 'demo'})
+            previous = workspace.project
+            uploaded = workspace.action(dict(action='import', name='variants.pdf', content=base64.b64encode(pdf).decode()))
+            pending = uploaded['import_package']
+            self.assertEqual(pending['options'], [dict(name='CSP', page=1), dict(name='PLCC', page=2)])
+            self.assertIs(workspace.project, previous)
+            with self.assertRaisesRegex(ValueError, '封装选项已变化'):
+                workspace.action(dict(action='import-package', id='stale', package='PLCC'))
+            result = workspace.action(dict(action='import-package', id=pending['id'], package='PLCC'))
+            self.assertFalse(result['job']['error'])
+            self.assertEqual(result['project']['selected_package'], 'PLCC')
+            self.assertEqual([(p['name'], p['page']) for p in result['project']['pins']], [('VSS', 2)])
+            self.assertIsNone(result['project']['pcb']['spec'])
+            self.assertIn('PLCC', result['project']['pcb']['needs'][0])
+            self.assertIsNone(result['import_package'])
+            self.assertEqual(len(list((Path(folder) / 'imports').iterdir())), 1)
+
     def run_job(self, kind, work):
         workspace = web_app.Workspace()
         with patch.object(workspace, 'save'), patch.object(web_app.core, 'atomic_json'), patch.object(
@@ -38,3 +70,39 @@ class WebProgressTests(unittest.TestCase):
             workspace.action({'action': 'new'})
         self.assertEqual(workspace.job['progress'], 0)
         self.assertEqual(workspace.job['message'], '准备就绪')
+
+    def test_pin_csv_recovery_uses_only_the_current_failed_pdf(self):
+        import fitz
+
+        def upload(name, raw, **options):
+            return workspace.action(dict(action='import', name=name,
+                                         content=base64.b64encode(raw).decode('ascii'), **options))
+
+        with fitz.open() as document:
+            document.new_page().insert_text((36, 48), 'Synthetic passive datasheet')
+            pdf = document.tobytes()
+        with tempfile.TemporaryDirectory() as folder, patch.object(web_app, 'STATE', Path(folder)), patch.object(
+            web_app.threading, 'Thread', side_effect=lambda target, daemon: SimpleNamespace(start=target)
+        ):
+            workspace = web_app.Workspace()
+            workspace.action({'action': 'demo'})
+            previous = workspace.project
+            first = upload('FIRST.pdf', pdf)['import_recovery']
+            second = upload('CURRENT.pdf', pdf)['import_recovery']
+            self.assertIs(workspace.project, previous)
+            pins = b'pin,name,type\n1,ONE,PASS\n2,TWO,PASS\n'
+            with self.assertRaisesRegex(ValueError, 'PDF 已变化'):
+                upload('pins.csv', pins, pin_pdf_id=first['id'])
+            failed = upload('pins.csv', b'pin,name,type\n1,,PASS\n', pin_pdf_id=second['id'])
+            self.assertTrue(failed['job']['error'])
+            self.assertEqual(failed['import_recovery'], second)
+            self.assertIs(workspace.project, previous)
+            recovered = upload('pins.csv', pins, pin_pdf_id=second['id'])
+            project = recovered['project']
+            self.assertEqual(project['device'], 'CURRENT')
+            self.assertEqual([pin['id'] for pin in project['pins']], ['1', '2'])
+            self.assertIsNone(recovered['import_recovery'])
+            self.assertFalse(project.get('pcb', {}).get('spec'))
+            records = workspace.datasheets.list(project)
+            self.assertEqual([record['name'] for record in records], ['CURRENT.pdf'])
+            self.assertEqual(workspace.datasheets.pdf(records[0]['sha256']), pdf)

@@ -169,24 +169,49 @@ class WorkflowTests(unittest.TestCase):
         page.find_tables.assert_called_once_with({'snap_tolerance': 4})
 
     def test_pdf_cross_page_conflict_and_numeric_ep(self):
-        from reportlab.pdfgen import canvas
-        from reportlab.platypus import Table, TableStyle
+        import fitz
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'datasheet.pdf'
-            document = canvas.Canvas(str(path))
-            for rows in [[['Pin', 'Name', 'Type'], ['1', 'VDD', 'Power'], ['EP', 'GND', 'Ground']],
-                         [['Pin', 'Name', 'Type'], ['F1', 'VREF', 'Analog'], ['1', 'AVDD', 'Power']]]:
-                document.drawString(40, 800, 'Pin Descriptions')
-                table = Table(rows, colWidths=[80, 100, 100], rowHeights=25)
-                table.setStyle(TableStyle([('GRID', (0,0), (-1,-1), 1, (0,0,0))]))
-                table.wrapOn(document, 500, 700)
-                table.drawOn(document, 40, 650)
-                document.showPage()
-            document.save()
+            with fitz.open() as document:
+                for rows in [[['Pin', 'Name', 'Type'], ['1', 'VDD', 'Power'], ['EP', 'GND', 'Ground']],
+                             [['Pin', 'Name', 'Type'], ['F1', 'VREF', 'Analog'], ['1', 'AVDD', 'Power']]]:
+                    page = document.new_page()
+                    page.insert_text((40, 50), 'Pin Descriptions')
+                    for row_index, row in enumerate(rows):
+                        for column_index, label in enumerate(row):
+                            x, y = 40 + 100 * column_index, 75 + 25 * row_index
+                            page.draw_rect((x, y, x + 100, y + 25))
+                            page.insert_text((x + 5, y + 16), label)
+                document.save(path)
             pins = core.extract_pdf(path)
             self.assertEqual({p['id'] for p in pins}, {'1', 'EP', 'F1'})
             self.assertEqual(next(p for p in pins if p['id']=='F1')['page'], 2)
             self.assertTrue(next(p for p in pins if p['id']=='1')['conflicts'])
+
+    def test_same_width_electrical_table_is_not_a_pin_continuation(self):
+        from unittest.mock import MagicMock
+
+        def page(tables):
+            result = MagicMock()
+            result.extract_text.return_value = 'Document text'
+            result.find_tables.return_value = []
+            for rows in tables:
+                table = MagicMock()
+                table.bbox = (40, 100, 290, 160)
+                table.extract.return_value = rows
+                result.find_tables.return_value.append(table)
+            return result
+
+        pdf = MagicMock()
+        pdf.__enter__.return_value.pages = [
+            page([[['Pin', 'Name', 'Type'], ['1', 'GND', 'Ground']]]),
+            page([[['2', 'VIN', 'Power']],
+                  [['No.', 'Parameter', 'Max'], ['3', 'RDS(on)', '12']]]),
+        ]
+        with patch('pdfplumber.open', return_value=pdf):
+            pins = core.extract_pdf('synthetic-electrical-table.pdf')
+        self.assertEqual([(pin['id'], pin['name'], pin['page']) for pin in pins],
+                         [('1', 'GND', 1), ('2', 'VIN', 2)])
 
     def test_open_signal_table_out_of_order_and_watermark(self):
         import fitz

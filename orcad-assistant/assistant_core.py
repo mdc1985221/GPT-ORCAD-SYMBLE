@@ -17,6 +17,19 @@ DEFAULT_ENV = dict(allegro='D:/tools/pcb/bin/allegro.exe',tclsh='D:/tools/tcltk/
 PIN_RE = re.compile(r'^(?:[A-Z]{1,3}[1-9]\d{0,3}|[1-9]\d{0,4}|EP\d*|PAD\d*)$')
 
 
+class PinTableNotFound(ValueError):
+    """The PDF opened, but no supported pin definitions were found."""
+
+
+class PackageSelectionRequired(ValueError):
+    def __init__(self, pages):
+        self.options = [
+            dict(name=name, page=next(page for page, package in pages.items() if package == name))
+            for name in dict.fromkeys(pages.values())
+        ]
+        super().__init__('规格书包含多个引脚封装版本，请选择后继续。')
+
+
 def natural(value):
     return tuple((1, int(x)) if x.isdigit() else (0, x.upper())
                  for x in re.split(r'(\d+)', str(value)) if x)
@@ -203,7 +216,7 @@ def chinese_signal_pins(page, number, path):
     """Use the number column, not the adjacent table row index."""
     result=[];words=page.get_text('words')
     for header in page.search_for('信号名'):
-        ids=[r for r in page.search_for('编号') if abs(r.y0-header.y0)<3]
+        ids=[r for label in ('编号', '序号') for r in page.search_for(label) if abs(r.y0-header.y0)<3]
         types=[r for r in page.search_for('引脚类型') if abs(r.y0-header.y0)<3]
         if not ids or not types:continue
         start=ids[0].x0;name_x=header.x0;type_x=types[0].x0
@@ -262,10 +275,15 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
                         previous = (columns, len(row), number)
                         start = index + 1
                         break
-                # Only accept continuation with compatible shape on next page.
+                # A headerless continuation must begin with a pin row.
+                # Equal column counts alone also match unrelated tables.
                 if columns is None and previous and previous[2] in (number - 1, number):
                     cols, width, _ = previous
-                    if len(rows[0]) == width:
+                    ident, name, _ = cols
+                    first = next((row for row in rows if any((cell or '').strip() for cell in row)), [])
+                    if (len(first) == width
+                            and PIN_RE.fullmatch(re.sub(r'\s+', '', first[ident] or '').upper())
+                            and (first[name] or '').strip()):
                         columns = cols
                 if columns is None:
                     continue
@@ -306,12 +324,12 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
         package_pages={};current=None
         for number,page in enumerate(native,1):
             text=page.get_text()
-            section=re.search(r'1\.3\.[12]\.\s*(CSP|PLCC)',text,re.I)
+            section=re.search(r'^\s*1\.3\.[12]\.[ \t]*(CSP|PLCC)[ \t]*$',text,re.I|re.M)
             if section:current=section[1].upper()
             if current:package_pages[number]=current
         available=set(package_pages.values())
         if len(available)>1 and package is None:
-            raise ValueError('规格书包含多个引脚封装版本：'+', '.join(sorted(available))+'。请选择封装版本后导入，不能混合提取。')
+            raise PackageSelectionRequired(package_pages)
         if package and available and package.upper() not in available:raise ValueError('规格书中没有所选封装版本')
         for number, page in enumerate(native, 1):
             chinese=chinese_signal_pins(page,number,path)
@@ -347,6 +365,11 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
                     raw=raw, confidence=.9, conflicts=[]))
         if package and package_pages:
             observations=[p for p in observations if package_pages.get(p['page'])==package.upper()]
+        if package and package_pages and 'SC8238' in native[0].get_text():
+            expected = {'CSP': {f'{row}{col}' for row in 'ABCDEF' for col in range(1, 8)} - {'B4'},
+                        'PLCC': {str(pin) for pin in range(1, 49)}}.get(package.upper())
+            if expected and {pin['id'] for pin in observations} != expected:
+                raise PinTableNotFound(f'SC8238 {package} 引脚表未提取完整，请核对后补充 CSV。')
     found = OrderedDict()
     for pin in observations:
         old = found.get(pin['id'])
@@ -358,7 +381,7 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
         reason = ('未检测到可提取的文字，可能是扫描件；当前尚不支持扫描 PDF 的引脚表 OCR。'
                   if not text_pages else
                   'PDF 中有文字，但未识别到受支持的引脚表结构；这不代表它是扫描件。')
-        raise ValueError(f'未能提取引脚表：{Path(path).name}\n\n{reason}\n'
+        raise PinTableNotFound(f'未能提取引脚表：{Path(path).name}\n\n{reason}\n'
                          f'检测结果：{text_pages} 个页面含文字，{table_count} 个候选表格。\n\n'
                          '请提供这份 PDF 以适配格式，或暂时导入含脚号、名称、类型的 CSV。')
     return list(found.values())

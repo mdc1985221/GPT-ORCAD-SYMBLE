@@ -69,6 +69,13 @@ function pcbEvidenceMarkup(evidence){
  }).join('');
 }
 
+function renderThroughHolePCB(){
+ const pcb=state.project.pcb,s=pcb.spec;
+ $('pcb').innerHTML=`<div class="pcb-grid"><div><p class="pcb-note">通孔封装 · ${esc(s.name)} · 顶视 / mm</p><div class="pcb-metrics"><div><small>铜盘 / 孔径</small>${s.pad} / ${s.drill} mm</div><div><small>脚数 / 最大高度</small>${s.positions.length} / ${s.height_max} mm</div></div><p>重新生成时，方形 1 脚使用 R1 mil 圆角。</p><label class="pcb-check"><input id="pth-confirm" type="checkbox" ${pcb.confirmed?'checked':''}> 已核对脚序、孔径及焊盘尺寸</label><div class="actions"><button class="primary" id="pth-save">确认并保存</button></div></div><div><div id="pcb-preview" class="pcb-preview"></div></div></div>`;
+ $('pth-save').onclick=async()=>{if(!$('pth-confirm').checked){toast('请先核对并勾选确认');return}await act({action:'pcb',spec:{...s,orientation_confirmed:true,process_accepted:true},confirmed:true})};
+ drawPolygonPCB();bindPCBPreview();
+}
+
 function renderPolygonPCB(){
  const pcb=state.project.pcb,s=pcb.spec;
  if(s.family==='connector'){renderConnectorPCB();return}

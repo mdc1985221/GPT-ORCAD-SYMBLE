@@ -176,7 +176,7 @@ class Library:
             spec_path=self._source(Path(generated.get('pcb_directory',''))/'spec.json')
             if json.loads(spec_path.read_text(encoding='utf8'))!=spec:raise ValueError('PCB 参数与构建快照不一致')
             adir=(Path(generated['pcb_directory'])/'allegro').resolve()
-            if spec.get('kind')=='polygon_smd':
+            if spec.get('kind') in ('polygon_smd', 'pth_connector'):
                 wanted={('pcb/pad/' if name.endswith('.pad') else 'pcb/psm/' if name.endswith(('.psm','.ssm')) else 'pcb/source/')+name:name
                         for name in fp.native_asset_names(spec,pcb)}
             else:

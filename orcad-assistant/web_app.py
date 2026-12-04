@@ -225,14 +225,25 @@ class Workspace:
                                 if package:
                                     project['selected_package'] = package
                                 project['parts'] = {p.get('part','A'):'导入单元' for p in pins}
-                                core.auto_layout(project)
+                                if suffix != '.pdf' or not all(p.get('side') for p in pins):
+                                    core.auto_layout(project)
                                 if suffix=='.pdf' or recovery_pdf:
                                     progress('正在读取 PCB 尺寸及来源…')
                                     project['pcb'] = pcb_workflow.inspect_pdf(recovery_pdf or path,pins,package=package)
+                                    if project['pcb'].get('device'):
+                                        project['device'] = project['pcb']['device']
+                                        project['footprint'] = project['pcb']['footprint']
+                                        project['expected_count'] = len(pins)
                                     if project['pcb'].get('spec'):
                                         project['footprint'] = project['pcb']['spec']['name']
-                                        if project['footprint']!='DEVICE': project['device'] = project['footprint']
+                                        if project['footprint']!='DEVICE':
+                                            project['device'] = project['pcb']['spec'].get('device', project['pcb'].get('device', project['footprint']))
                                         project['expected_count'] = len(pins)
+                            pcb = project.get('pcb')
+                            if pcb and pcb.get('spec'):
+                                from polygon_smd import with_rounded_pads
+                                pcb['spec'] = with_rounded_pads(pcb['spec'])
+                                pcb['notes'] = pcb['spec'].get('notes', pcb.get('notes', []))
                         with self.lock:
                             self.snapshot()
                             self.project = project
@@ -248,7 +259,10 @@ class Workspace:
                 env = self.env.copy()
                 if core.issues(project):
                     raise ValueError('请先处理待核对事项')
-                if action=='build-all': pcb_workflow.check(project)
+                if action=='build-all':
+                    spec = pcb_workflow.prepare_build_spec(pcb_workflow.check(project))
+                    project['pcb']['spec'] = spec
+                    project['pcb']['notes'] = spec.get('notes', project['pcb'].get('notes', []))
                 if action=='build-all' and (project.get('model3d') or {}).get('enabled'):
                     model3d_pipeline.plan(project['pcb']['spec'],project['model3d'])
                     model3d_pipeline.runtime()
@@ -268,6 +282,8 @@ class Workspace:
                     except (ValueError,OSError,KeyError) as exc:
                         result['library_error']='库文件已生成，入库未完成：'+str(exc)
                     with self.lock:
+                        if action=='build-all':
+                            self.project['pcb'] = project['pcb']
                         self.project['generated'] = result
                         if result.get('model3d'):self.project['model3d_generated']=result['model3d']
                 self.start(work,kind='build',retry_action=action)

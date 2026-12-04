@@ -113,7 +113,7 @@ def invalidate_legacy_pcb(project):
     generated = project.get('generated') or {}
     report = generated.get('report', {})
     polygon=report.get('pcb',{})
-    if polygon.get('kind')=='polygon_smd' and polygon.get('revision')==1:
+    if polygon.get('kind') in ('polygon_smd', 'pth_connector') and polygon.get('revision')==1:
         if polygon.get('units')=='millimeters' and set(polygon.get('imports',[]))=={'millimeters','mils'}:
             return  # Polygon reports use independent vertex/import validation.
     if 'pcb' in report and report['pcb'].get('units') != 'millimeters':
@@ -244,7 +244,7 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
     connector=connector_profile(path) if Path(path).is_file() else None
     if connector:return connector['pins']
     from polygon_smd import profile as polygon_profile
-    reviewed=polygon_profile(path) if Path(path).is_file() else None
+    reviewed=polygon_profile(path, package) if Path(path).is_file() else None
     if reviewed:return reviewed['pins']
     import pdfplumber
     observations = []

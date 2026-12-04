@@ -92,7 +92,7 @@ def inspect_pdf(path, pins, package=None):
     connector=connector_profile(path)
     if connector:return connector['pcb']
     from polygon_smd import profile as polygon_profile
-    reviewed=polygon_profile(path)
+    reviewed=polygon_profile(path, package)
     if reviewed:return reviewed['pcb']
     import fitz
     result=dict(spec=None, confirmed=False, notes=[], sources=[], needs=[])
@@ -407,9 +407,20 @@ def check(project):
     return spec
 
 
+def prepare_build_spec(spec):
+    if spec.get('kind') == 'pth_connector':
+        from connector_profile import with_pad_corner_radius
+        return with_pad_corner_radius(spec)
+    from polygon_smd import with_rounded_pads
+    return with_rounded_pads(spec)
+
+
 def build(project,env,output_root,progress):
     import build_pipeline
-    spec=check(project)
+    spec = prepare_build_spec(check(project))
+    project=copy.deepcopy(project)
+    project['pcb']['spec']=spec
+    project['pcb']['notes']=spec.get('notes',project['pcb'].get('notes',[]))
     root=Path(output_root).resolve()/('device-'+uuid.uuid4().hex[:12]);root.mkdir(parents=True)
     progress('正在原生生成 PCB 封装…')
     report=fp.build(spec,root/'pcb',progress,env.get('allegro','D:/tools/pcb/bin/allegro.exe'))

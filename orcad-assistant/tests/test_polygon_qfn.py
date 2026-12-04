@@ -34,8 +34,11 @@ class PolygonQFNTests(unittest.TestCase):
  def test_native_layer_multiwindow_not_silently_dropped(self):
   s=copy.deepcopy(self.spec);p=s['pads'][0];old=Polygon(p['paste'][0]);a,b,c,d=old.bounds
   p['paste']=[[[a+.02,b+.01],[a+.05,b+.01],[a+.05,b+.04],[a+.02,b+.04]],[[a+.08,b+.01],[a+.11,b+.01],[a+.11,b+.04],[a+.08,b+.04]]]
-  with tempfile.TemporaryDirectory() as folder,self.assertRaisesRegex(ValueError,'多窗口'):
-   native.prepare(s,Path(folder)/'result')
+  with tempfile.TemporaryDirectory() as folder:
+   _,adir,_=native.prepare(s,Path(folder)/'result')
+   code=(adir/'package-code.txt').read_text()
+   self.assertEqual(code.count('"PACKAGE GEOMETRY/PASTEMASK_TOP"'), 2)
+   self.assertEqual(code.count('?layer "PASTEMASK_TOP"'), len(s['pads']) - 1)
  def test_profile_asset_names_change_when_shape_changes(self):
   a=q.native_assets(self.spec);s=copy.deepcopy(self.spec);s['pads'][0]['paste'][0][0][0]+=.001
   b=q.native_assets(s);self.assertNotEqual(a['1'],b['1']);self.assertEqual(a['2'],b['2'])

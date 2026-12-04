@@ -114,7 +114,7 @@ class HistoryCatalog:
                     w,h=spec['body'];svg=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-w/2-2} {-h/2-2} {w+4} {h+4}"><rect x="{-w/2}" y="{-h/2}" width="{w}" height="{h}" fill="none" stroke="#798eb6" stroke-width=".1"/>']
                     for p in spec['positions']:
                         x,y=p['x'],-p['y'];r=spec['pad']/2;pid=html.escape(p['id'])
-                        svg.append(f'<rect x="{x-r}" y="{y-r}" width="{r*2}" height="{r*2}" fill="#a89961"/>' if p['id']=='1' else f'<circle cx="{x}" cy="{y}" r="{r}" fill="#a89961"/>')
+                        svg.append(f'<rect x="{x-r}" y="{y-r}" width="{r*2}" height="{r*2}" rx="{spec.get("pad_corner_radius_mm", 0)}" fill="#a89961"/>' if p['id']=='1' else f'<circle cx="{x}" cy="{y}" r="{r}" fill="#a89961"/>')
                         svg.append(f'<circle cx="{x}" cy="{y}" r="{spec["drill"]/2}" fill="#f7f9fc"/><text x="{x}" y="{y+.16}" font-size=".45" text-anchor="middle">{pid}</text>')
                     item['presentation']=dict(kind='polygon_smd',svg=''.join(svg)+'</svg>')
                 else:item['pads']=fp.geometry(spec);item['presentation']=fp.presentation(spec)

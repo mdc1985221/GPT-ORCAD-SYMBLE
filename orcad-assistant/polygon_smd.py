@@ -1,7 +1,85 @@
 """Dimensioned polygon-SMD profiles; copper, mask and paste remain independent."""
-import json,math,re,hashlib,html
+import copy,json,math,re,hashlib,html
 from pathlib import Path
 BASE=Path(__file__).parent
+PAD_CORNER_RADIUS_MM = 0.0254
+
+
+def round_pad_corners(contour):
+    """Replace convex 90-degree corners with tangent R1 mil arcs."""
+    from shapely.geometry import Polygon
+    shape = Polygon(contour)
+    if not shape.is_valid:
+        return contour
+    vertices = list(shape.exterior.coords)[:-1]
+    direction = 1 if shape.exterior.is_ccw else -1
+    radius = PAD_CORNER_RADIUS_MM
+    result = []
+    for index, (x, y) in enumerate(vertices):
+        px, py = vertices[index - 1]
+        nx, ny = vertices[(index + 1) % len(vertices)]
+        before, after = math.hypot(px - x, py - y), math.hypot(nx - x, ny - y)
+        if min(before, after) <= 2 * radius:
+            result.append([x, y])
+            continue
+        ux, uy = (px - x) / before, (py - y) / before
+        vx, vy = (nx - x) / after, (ny - y) / after
+        if direction * (ux * vy - uy * vx) >= 0 or abs(ux * vx + uy * vy) > 1e-6:
+            result.append([x, y])
+            continue
+        for step in range(9):
+            angle = math.pi * step / 16
+            along_before = radius * (1 - math.sin(angle))
+            along_after = radius * (1 - math.cos(angle))
+            result.append([round(x + ux * along_before + vx * along_after, 6),
+                           round(y + uy * along_before + vy * along_after, 6)])
+    if len(result) == len(vertices):
+        return contour
+    rounded = Polygon(result)
+    return result if rounded.is_valid and shape.buffer(1e-6).covers(rounded) else contour
+
+
+def with_rounded_pads(spec):
+    """Apply the default to new copper artwork and keep layer containment."""
+    if not spec or spec.get('kind') != 'polygon_smd':
+        return spec
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    updated = []
+    for pad in spec['pads']:
+        copper = [round_pad_corners(contour) for contour in pad['copper']]
+        if copper == pad['copper']:
+            continue
+        shapes = unary_union([Polygon(contour) for contour in copper])
+        openings = {}
+        # Keep the original independent openings, trimming only where the
+        # new copper boundary requires it for SMD mask or stencil coverage.
+        layers = ('mask', 'paste') if pad.get('mask_type') == 'SMD' else ('paste',)
+        for layer in layers:
+            contours = []
+            for contour in pad[layer]:
+                original = Polygon(contour)
+                clipped = original.intersection(shapes)
+                if clipped.geom_type != 'Polygon' or clipped.is_empty or clipped.interiors:
+                    break
+                contours.append(contour if shapes.covers(original) else
+                                [list(xy) for xy in clipped.exterior.coords[:-1]])
+            if len(contours) != len(pad[layer]):
+                break
+            openings[layer] = contours
+        else:
+            updated.append((pad['id'], dict(pad, copper=copper, **openings)))
+    if not updated:
+        return spec
+    replacements = dict(updated)
+    rounded = copy.deepcopy(spec)
+    rounded['pads'] = [replacements.get(pad['id'], pad) for pad in rounded['pads']]
+    rounded['pad_corner_radius_mm'] = PAD_CORNER_RADIUS_MM
+    rounded.setdefault('evidence', []).append(dict(
+        kind='preset', field='铜焊盘圆角半径', value=PAD_CORNER_RADIUS_MM, unit='mm',
+        source='用户建库规则 · R1 mil'))
+    rounded.setdefault('notes', []).append('铜焊盘外凸直角默认 R1 mil（0.0254 mm），原有圆弧沿用图纸。')
+    return rounded
 
 def area(poly):return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(poly,poly[1:]+poly[:1])))/2
 
@@ -40,14 +118,48 @@ def validate(spec):
         if any(a.intersection(b).area>1e-8 for b in coppers[i+1:]):raise ValueError('不同脚号铜焊盘重叠')
     return [(p['id'],*p['xy']) for p in spec['pads']]
 
-def profile(path):
+def profile(path, package=None):
+    path = Path(path)
+    if not path.is_file():
+        return None
+    with path.open('rb') as pdf:
+        digest = hashlib.file_digest(pdf, 'sha256').hexdigest()
+    from reviewed_ic import profile as ic_profile
+    reviewed = ic_profile(path, digest, package)
+    if reviewed:
+        return reviewed
+    spec = json.loads((BASE / 'templates/qfn/dio1520lp10.json').read_text(encoding='utf8'))
+    if digest == spec['source_pdf_sha256']:
+        validate(spec)
+        records = [
+            ('1', 'VCC', 'PWR', 'TOP', '电源'),
+            ('4', 'IN1', 'IN', 'LEFT', '控制'),
+            ('8', 'IN2', 'IN', 'LEFT', '控制'),
+            ('10', 'NO2', 'ANA', 'RIGHT', '通道 2'),
+            ('7', 'NC2', 'ANA', 'RIGHT', '通道 2'),
+            ('9', 'COM2', 'ANA', 'RIGHT', '通道 2'),
+            ('2', 'NO1', 'ANA', 'RIGHT', '通道 1'),
+            ('5', 'NC1', 'ANA', 'RIGHT', '通道 1'),
+            ('3', 'COM1', 'ANA', 'RIGHT', '通道 1'),
+            ('6', 'GND', 'GND', 'BOT', '地'),
+        ]
+        source = str(path.resolve())
+        pins = [
+            dict(id=pid, name=name, type=typ, part='A', side=side, group=group, page=2,
+                 source=source, raw=f'p2 Figure 1 (Top view), Pin Descriptions: {pid} {name}',
+                 confidence=1.0, conflicts=[])
+            for pid, name, typ, side, group in records
+        ]
+        return dict(pins=pins, pcb=dict(spec=spec, confirmed=False, needs=[],
+                                       sources=spec['sources'], notes=spec['notes']))
+
     import fitz
     with fitz.open(path) as doc:texts=[p.get_text() for p in doc]
     if not all(t in '\n'.join(texts) for t in ('TPS543620','RPY0014A','4225171/D','PIN 1 & 5: 93%')):return None
     page=next((i for i,t in enumerate(texts,1) if 'Table 5-1. Pin Functions' in t),None)
     if not page:return None
     spec=json.loads((BASE/'templates/qfn/tps543620.json').read_text(encoding='utf8'))
-    if hashlib.sha256(Path(path).read_bytes()).hexdigest()!=spec['source_pdf_sha256']:return None
+    if digest!=spec['source_pdf_sha256']:return None
     validate(spec)
     # Fail closed on identity changes; this is an explicit reviewed adapter,
     # not a claim of arbitrary PDF visual extraction.

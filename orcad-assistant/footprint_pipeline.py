@@ -30,8 +30,8 @@ def electrical_ids(spec):
 
 
 def native_asset_names(spec,report=None):
-    if spec.get('kind')=='polygon_smd':
-        if not report or report.get('status')!='PASS':raise ValueError('异形封装需要成功的原生验证记录')
+    if spec.get('kind') in ('polygon_smd', 'pth_connector'):
+        if not report or report.get('status')!='PASS':raise ValueError('封装需要成功的原生验证记录')
         return {n.lower() for n in report['assets']}
     return {(spec['name']+suffix).lower() for suffix in ('.dra','.psm')}|{(padstack_name(spec)+'.pad').lower()}
 
@@ -270,7 +270,11 @@ def prepare(spec, output):
 
 def verify(output, require_imports=True):
     candidate=Path(output)/'spec.json'
-    if candidate.is_file() and json.loads(candidate.read_text(encoding='utf8')).get('kind')=='polygon_smd':
+    kind = json.loads(candidate.read_text(encoding='utf8')).get('kind') if candidate.is_file() else None
+    if kind == 'pth_connector':
+        import connector_pth_native
+        return connector_pth_native.verify(output)
+    if kind == 'polygon_smd':
         import polygon_native
         return polygon_native.verify(output)
     output=Path(output);spec=json.loads((output/'spec.json').read_text(encoding='utf-8'))
@@ -415,6 +419,10 @@ def verify_import_checks(spec, output):
 
 
 def build(spec, output, progress, executable='D:/tools/pcb/bin/allegro.exe'):
+    if spec.get('kind') == 'pth_connector':
+        import connector_pth_native
+        progress('正在生成通孔 PAD / PSM 并执行 mm、mil 回读…')
+        return connector_pth_native.build(spec, output, executable)
     if spec.get('kind')=='polygon_smd':
         import polygon_native
         return polygon_native.build(spec,output,progress,executable)

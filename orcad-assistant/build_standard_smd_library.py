@@ -1,5 +1,5 @@
 """Rebuild the reviewed surface-mount reference library from matching original PDFs."""
-import argparse,json,shutil,uuid
+import argparse,json,uuid
 from pathlib import Path
 import assistant_core as core
 import build_pipeline
@@ -7,6 +7,7 @@ import datasheet_archive
 import library_manager
 import model3d_pipeline
 import polygon_native
+from polygon_smd import with_rounded_pads
 import standard_smd
 
 def build_library(state,datasheets,devices=None,progress=print):
@@ -21,7 +22,9 @@ def build_library(state,datasheets,devices=None,progress=print):
     if (state/'environment.json').is_file():env.update(json.loads((state/'environment.json').read_text(encoding='utf8')))
     result=[]
     for recipe in recipes:
-        spec=standard_smd.specification(recipe,datasheets/recipe['source']['file']);p=standard_smd.project(recipe,spec)
+        filename = recipe['source'].get('file')
+        spec = with_rounded_pads(standard_smd.specification(recipe, datasheets / filename if filename else None))
+        p = standard_smd.project(recipe, spec)
         root=state/'output'/('standard-smd-'+recipe['device']+'-'+uuid.uuid4().hex[:8]);root.mkdir(parents=True)
         progress('生成 '+recipe['device'])
         symbol=build_pipeline.build(p,env,root/'symbol',progress)
@@ -39,13 +42,14 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state',default=str(Path(__file__).parent/'workspace'))
     parser.add_argument('--datasheets',help='Folder containing the reviewed original PDF filenames')
-    parser.add_argument('--device',action='append',help='Repeat for selected recipe names; omit for all22')
+    parser.add_argument('--device',action='append',help='Repeat to select more than one recipe; omit for all recipes')
     parser.add_argument('--list',action='store_true')
     args=parser.parse_args()
     if args.list:
         for r in standard_smd.catalog():print(r['category'],r['device'],r['source']['url'])
         return
-    folder=Path(args.datasheets) if args.datasheets else standard_smd.download_sources(Path(args.state)/'standard-smd-sources')
+    folder = (Path(args.datasheets) if args.datasheets else
+              standard_smd.download_sources(Path(args.state)/'standard-smd-sources', devices=args.device))
     build_library(args.state,folder,args.device)
 
 if __name__=='__main__':main()

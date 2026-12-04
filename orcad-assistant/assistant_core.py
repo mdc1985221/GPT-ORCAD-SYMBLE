@@ -22,8 +22,9 @@ class PinTableNotFound(ValueError):
 
 
 class PackageSelectionRequired(ValueError):
-    def __init__(self, pages):
-        self.options = [
+    def __init__(self, pages, *, options=None, selector='package'):
+        self.selector = selector
+        self.options = options if options is not None else [
             dict(name=name, page=next(page for page, package in pages.items() if package == name))
             for name in dict.fromkeys(pages.values())
         ]

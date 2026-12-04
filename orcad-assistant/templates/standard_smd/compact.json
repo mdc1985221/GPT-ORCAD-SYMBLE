@@ -1,0 +1,60 @@
+{
+  "revision": 1,
+  "parts": [
+    {
+      "device": "0201C-SOC",
+      "footprint": "0201C-SOC",
+      "manufacturer": "",
+      "category": "capacitor",
+      "style": "chip",
+      "body": [0.60, 0.30],
+      "body_max": [0.63, 0.33],
+      "height_min": 0,
+      "height_max": 0.33,
+      "model_height": 0.30,
+      "pad": [0.20, 0.24],
+      "gap": 0.16,
+      "compact_land": {"mask_per_edge": 0.015, "paste_per_edge": 0},
+      "terminal": {
+        "bottom_length": 0.15,
+        "top_length": 0.15,
+        "width": 0.30,
+        "thickness": 0.012
+      },
+      "source": {
+        "url": "https://github.com/KiCad/kicad-footprints/blob/master/Capacitor_SMD.pretty/C_0201_0603Metric.kicad_mod"
+      },
+      "notes": "英制 0201（公制 0603）SoC 下方紧凑版。KiCad 通用库用于外形类别对照。铜、阻焊、钢网和 3D 端头尺寸为本项目预设。"
+    },
+    {
+      "device": "0201C",
+      "footprint": "0201C",
+      "manufacturer": "",
+      "category": "capacitor",
+      "style": "chip",
+      "body": [0.60, 0.30],
+      "body_max": [0.63, 0.33],
+      "height_min": 0,
+      "height_max": 0.33,
+      "model_height": 0.30,
+      "pad": [0.46, 0.40],
+      "gap": 0.18,
+      "reference_land": {
+        "mask_per_edge": 0.02,
+        "corner_ratio": 0.25,
+        "paste": [0.318, 0.36],
+        "paste_center": 0.345
+      },
+      "terminal": {
+        "bottom_length": 0.15,
+        "top_length": 0.15,
+        "width": 0.30,
+        "thickness": 0.012
+      },
+      "source": {
+        "url": "https://github.com/KiCad/kicad-footprints/blob/master/Capacitor_SMD.pretty/C_0201_0603Metric.kicad_mod"
+      },
+      "notes": "英制 0201（公制 0603）常规版。铜与锡膏轮廓取 KiCad C_0201_0603Metric 公开库，圆角以多边形逼近。阻焊每侧扩 0.02 mm，3D 端头和器件高度为预设。"
+    }
+  ]
+}

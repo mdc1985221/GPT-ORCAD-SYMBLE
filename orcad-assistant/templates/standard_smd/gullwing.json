@@ -1,0 +1,241 @@
+{
+  "revision": 1,
+  "parts": [
+    {
+      "device": "MMBT3904LT1G",
+      "package": "SOT23_3_CASE318",
+      "category": "transistor",
+      "manufacturer": "onsemi",
+      "style": "gullwing",
+      "body": [
+        2.9,
+        1.3
+      ],
+      "body_max": [
+        3.04,
+        1.4
+      ],
+      "model_height": 1.0,
+      "height_min": 0.89,
+      "height_max": 1.11,
+      "height_selection": "nominal",
+      "terminal": {
+        "axis": "y",
+        "overall": 2.4,
+        "width": 0.44,
+        "thickness": 0.14,
+        "foot_length": 0.43,
+        "standoff": 0.06
+      },
+      "land": {
+        "size": [
+          0.56,
+          0.95
+        ],
+        "radius": 0,
+        "mask_expansion": 0.05,
+        "paste_inset": 0.03,
+        "rows": [
+          {
+            "pins": [
+              "1",
+              "2"
+            ],
+            "across": -0.975,
+            "along": [
+              -0.95,
+              0.95
+            ]
+          },
+          {
+            "pins": [
+              "3"
+            ],
+            "across": 0.975,
+            "along": [
+              0
+            ]
+          }
+        ]
+      },
+      "source": {
+        "file": "mmbt3904.pdf",
+        "url": "https://www.onsemi.com/pdf/datasheet/mmbt3904lt1-d.pdf",
+        "sha256": "472880f111368d1cc36fa7fb5ac0342a87d521842dbadf565979a2a7de066be4",
+        "pin_page": 1,
+        "order_page": 7,
+        "mechanical_page": 9,
+        "land_page": 9
+      },
+      "pins": [
+        [
+          "1",
+          "B",
+          "PASS",
+          "LEFT",
+          100
+        ],
+        [
+          "2",
+          "E",
+          "PASS",
+          "BOT",
+          110
+        ],
+        [
+          "3",
+          "C",
+          "PASS",
+          "TOP",
+          110
+        ]
+      ],
+      "frame": [
+        160,
+        200
+      ],
+      "notes": "MMBT3904LT1/D Rev.15, Case 318 Issue AU, Style 6. 2.90 mm is land outer span; row centres are ±(2.90−0.95)/2. Mould draft and lead bends approximate. Body and total height use manufacturer nominal values."
+    },
+    {
+      "device": "LM358BIDR",
+      "package": "SOIC8_D0008A",
+      "category": "ic-other",
+      "manufacturer": "Texas Instruments",
+      "style": "gullwing",
+      "body": [
+        3.895,
+        4.905
+      ],
+      "body_max": [
+        3.98,
+        5.0
+      ],
+      "model_height": 1.75,
+      "height_min": 0,
+      "height_max": 1.75,
+      "height_selection": "maximum_envelope",
+      "terminal": {
+        "axis": "x",
+        "overall": 5.995,
+        "width": 0.41,
+        "thickness": 0.19,
+        "foot_length": 0.63,
+        "standoff": 0.18
+      },
+      "land": {
+        "size": [
+          1.55,
+          0.6
+        ],
+        "radius": 0.05,
+        "mask_expansion": 0.05,
+        "paste_inset": 0,
+        "rows": [
+          {
+            "pins": [
+              "1",
+              "2",
+              "3",
+              "4"
+            ],
+            "across": -2.7,
+            "along": [
+              1.905,
+              0.635,
+              -0.635,
+              -1.905
+            ]
+          },
+          {
+            "pins": [
+              "8",
+              "7",
+              "6",
+              "5"
+            ],
+            "across": 2.7,
+            "along": [
+              1.905,
+              0.635,
+              -0.635,
+              -1.905
+            ]
+          }
+        ]
+      },
+      "source": {
+        "file": "lm358.pdf",
+        "url": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+        "sha256": "8277dff7b89138c63b3582d37f378065a1dea3cae5ed1e2926ddc2779eb7e3a2",
+        "pin_page": 3,
+        "order_page": 39,
+        "mechanical_page": 63,
+        "land_page": 64,
+        "stencil_page": 65
+      },
+      "pins": [
+        [
+          "1",
+          "OUT1",
+          "OUT",
+          "RIGHT",
+          60
+        ],
+        [
+          "2",
+          "IN1-",
+          "IN",
+          "LEFT",
+          60
+        ],
+        [
+          "3",
+          "IN1+",
+          "IN",
+          "LEFT",
+          90
+        ],
+        [
+          "4",
+          "V-",
+          "PWR",
+          "BOT",
+          130
+        ],
+        [
+          "5",
+          "IN2+",
+          "IN",
+          "LEFT",
+          170
+        ],
+        [
+          "6",
+          "IN2-",
+          "IN",
+          "LEFT",
+          140
+        ],
+        [
+          "7",
+          "OUT2",
+          "OUT",
+          "RIGHT",
+          140
+        ],
+        [
+          "8",
+          "V+",
+          "PWR",
+          "TOP",
+          130
+        ]
+      ],
+      "frame": [
+        260,
+        230
+      ],
+      "notes": "SLOS068AB, D0008A outline 4214825/C. Body, lead span and thickness use midpoints of bracketed mm limits. Total height uses 1.75 mm maximum; no supplier minimum height is stated. 0.63 mm foot profile lies within L limits and keeps the flat contact inside the PCB land. Body and bend details are assembly approximations."
+    }
+  ]
+}

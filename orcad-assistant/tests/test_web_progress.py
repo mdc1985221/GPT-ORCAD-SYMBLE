@@ -63,6 +63,24 @@ class WebProgressTests(unittest.TestCase):
         self.assertEqual(job['progress'], 0)
         self.assertEqual(job['error'], '验证失败')
 
+    def test_wrapped_missing_dependency_has_recovery_and_keeps_diagnostics_local(self):
+        def fail(progress):
+            try:
+                raise ModuleNotFoundError("No module named 'olefile'", name='olefile')
+            except ModuleNotFoundError as cause:
+                raise RuntimeError('生成失败\n诊断文件：private-build-directory') from cause
+
+        workspace = web_app.Workspace()
+        with patch.object(web_app.core, 'atomic_json') as log, patch.object(
+            web_app.threading, 'Thread', side_effect=lambda target, daemon: SimpleNamespace(start=target)
+        ):
+            workspace.start(fail, kind='build', retry_action='build-all')
+        self.assertEqual(workspace.job['error'], '缺少 Python 依赖 olefile')
+        self.assertEqual(workspace.job['failure']['retry_action'], 'build-all')
+        self.assertIn('继续上次', workspace.job['failure']['recovery'])
+        self.assertNotIn('private-build-directory', str(workspace.job))
+        self.assertIn('private-build-directory', log.call_args.args[1]['traceback'])
+
     def test_new_project_clears_previous_completion(self):
         workspace = web_app.Workspace()
         workspace.job.update(progress=100, message='生成并验证完成')

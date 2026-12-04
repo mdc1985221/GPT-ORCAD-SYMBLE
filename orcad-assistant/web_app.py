@@ -3,7 +3,9 @@ import base64
 import copy
 import json
 import secrets
+import sys
 import threading
+import traceback
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +22,24 @@ from urllib.parse import urlsplit, parse_qs, quote
 
 BASE = Path(__file__).parent
 STATE = BASE / 'workspace'
+
+
+def build_failure(error, retry_action):
+    cause = error
+    while not isinstance(cause, ModuleNotFoundError) and cause.__cause__ is not None:
+        cause = cause.__cause__
+    if isinstance(cause, ModuleNotFoundError) and cause.name:
+        title = f'缺少 Python 依赖 {cause.name}'
+        if getattr(sys, 'frozen', False):
+            recovery = '请重新安装完整的打包版。重启后可通过「继续上次」恢复项目。'
+        else:
+            recovery = ('请在启动服务的 Python 环境安装项目依赖（python -m pip install -r requirements.txt）。'
+                        '如需重启服务，打开网页后先点「继续上次」。')
+        return dict(title=title, reason='', recovery=recovery, retry_action=retry_action)
+    reason = str(error).strip().partition('\n')[0] or '请查看本地诊断日志。'
+    return dict(title='生成未完成', reason=reason,
+                recovery='根据原因核对项目参数或本机 Cadence 环境，修正后可再试。',
+                retry_action=retry_action)
 
 
 class Workspace:
@@ -75,7 +95,7 @@ class Workspace:
             style=footprint_pipeline.presentation(pcb['spec']) if pcb_preview else None
             return dict(layout_template=core.layout_rule(self.project),pcb_preview=pcb_preview, pcb_presentation=style, project=self.project, issues=pending, sections=sections,
                         library_categories=library_manager.CATEGORIES, library_suggestion=library_manager.suggest_category(self.project),
-                        job=self.job, reference=self.reference, preview_error=error, environment=self.env,
+                        job=self.job.copy(), reference=self.reference, preview_error=error, environment=self.env,
                         import_recovery=dict(id=self.pending_pin_pdf.parent.name, name=self.pending_pin_pdf.name,
                                              package=self.pending_pin_package) if self.pending_pin_pdf else None,
                         import_package=self.pending_package_pdf and self.pending_package_pdf[1],
@@ -85,7 +105,7 @@ class Workspace:
         try:model3d_pipeline.runtime();return True
         except ValueError:return False
 
-    def start(self, work, kind='import'):
+    def start(self, work, kind='import', retry_action=None):
         self.job = dict(busy=True, message='正在生成并验证…' if kind=='build' else '正在读取资料…', error='',progress=None,kind=kind)
         def progress(message):
             with self.lock:
@@ -98,8 +118,14 @@ class Workspace:
                     self.job.update(busy=False, message='生成并验证完成' if kind=='build' else '资料已就绪，待生成',progress=100 if kind=='build' else 0)
             except Exception as exc:
                 with self.lock:
-                    self.job.update(busy=False, message='操作未完成，原项目已保留', error=str(exc),progress=0)
-                    core.atomic_json(STATE / 'last-web-error.json', self.job)
+                    error = str(exc)
+                    if kind == 'build':
+                        failure = build_failure(exc, retry_action)
+                        self.job['failure'] = failure
+                        error = failure['reason'] or failure['title']
+                    self.job.update(busy=False, message='操作未完成，原项目已保留', error=error, progress=0)
+                    core.atomic_json(STATE / 'last-web-error.json',
+                                     dict(self.job, detail=str(exc), traceback=traceback.format_exc()))
         threading.Thread(target=run, daemon=True).start()
 
     def action(self, data):
@@ -119,11 +145,13 @@ class Workspace:
                 return self.view()
             if action in ('import', 'reference', 'import-package'):
                 package = data.get('package')
+                template = data.get('template')
                 if action == 'import-package':
                     if not self.pending_package_pdf:
                         raise ValueError('没有待选择封装的 PDF')
                     path, choices = self.pending_package_pdf
-                    if data.get('id') != choices['id'] or package not in {option['name'] for option in choices['options']}:
+                    selection = data.get(choices['selector'])
+                    if data.get('id') != choices['id'] or selection not in {option['name'] for option in choices['options']}:
                         raise ValueError('封装选项已变化，请从当前页面选择')
                     suffix = '.pdf'
                 else:
@@ -167,14 +195,20 @@ class Workspace:
                             project = None
                             if suffix=='.pdf':
                                 from standard_smd import reviewed_pdf_project
-                                project = reviewed_pdf_project(path)
+                                try:
+                                    project = reviewed_pdf_project(path, template)
+                                except core.PackageSelectionRequired as exc:
+                                    with self.lock:
+                                        self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
+                                                                               options=exc.options, selector=exc.selector))
+                                    raise
                             if project is None:
                                 try:
                                     pins = core.extract_pdf(path,progress,package=package) if suffix=='.pdf' else core.import_csv(path)
                                 except core.PackageSelectionRequired as exc:
                                     with self.lock:
                                         self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
-                                                                               options=exc.options))
+                                                                               options=exc.options, selector=exc.selector))
                                     raise
                                 except core.PinTableNotFound:
                                     with self.lock:
@@ -236,7 +270,7 @@ class Workspace:
                     with self.lock:
                         self.project['generated'] = result
                         if result.get('model3d'):self.project['model3d_generated']=result['model3d']
-                self.start(work,kind='build')
+                self.start(work,kind='build',retry_action=action)
             elif action=='model3d-build':
                 item_id=data.get('id')
                 project=self.library.project(item_id) if item_id else copy.deepcopy(self.project)
@@ -446,6 +480,7 @@ def serve(port=8765, open_browser=True):
                             items=workspace.library.list()
                             for i in items:i['datasheets']=workspace.datasheets.list(workspace.library.project(i['id']))
                             self.reply(dict(items=items,categories=library_manager.CATEGORIES,
+                                library_path=str(workspace.library.root),
                                 scan=getattr(workspace,'library_scan',None)));return
                         item_id=query.get('id',[''])[0]
                         if url.path=='/api/library/item':self.reply(workspace.library.detail(item_id));return

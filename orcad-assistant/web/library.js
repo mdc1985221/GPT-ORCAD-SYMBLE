@@ -1,6 +1,30 @@
 /* The catalogue previews saved builds; editor drafts remain independent. */
 let libraryData=null,librarySelected=null,libraryDetail=null,libraryCategory='',librarySearch='',libraryPreview='symbol',libraryPart='A';
 let libraryFetch=0,libraryListFetch=0,libraryVersions='preferred';
+// Version-scoped inventory helpers. Never infer a deliverable from a sibling version.
+function assetFlags(item){
+ const names=(item?.files||[]).map(f=>String(f.path||'').toLowerCase());
+ return {olb:names.some(n=>n.endsWith('.olb')),pcb:names.some(n=>/\.(psm|pad|ssm)$/.test(n)),
+         step:names.some(n=>n.endsWith('.step')),dra:names.some(n=>n.endsWith('.dra'))};
+}
+function statusMarkup(flags,hasPdf){
+ const badge=(ok,label)=>`<span class="catalog-tag ${ok?'':'pending'}">${label}${ok?' ✓':' 待补'}</span>`;
+ return `设计文件：${badge(flags.olb,'OLB')}${badge(flags.pcb,'PCB')}${badge(flags.step,'STEP')}${badge(hasPdf,'规格书 PDF')}`;
+}
+async function fillAssetStatus(item,history=false){
+ const box=$('asset-status');if(!box||!item)return;
+ const selected=history?historySelected:librarySelected;
+ try{
+  const r=await api('/api/library/datasheets?id='+encodeURIComponent(item.id)+(history?'&history=1':''));
+  const hasPdf=(r.items||[]).some(d=>d.available);
+  if((history?historySelected:librarySelected)!==selected||!box.isConnected)return;
+  box.innerHTML=statusMarkup(assetFlags(item),hasPdf);
+ }catch(e){if(box.isConnected)box.innerHTML=statusMarkup(assetFlags(item),false)}
+}
+function zipLabel(flags,includeDra){
+ const parts=[flags.olb?'OLB':'',flags.pcb?'PCB':'',flags.step?'STEP':'',includeDra&&flags.dra?'DRA':''].filter(Boolean).join(' / ')||'库文件';
+ return '下载设计 ZIP（包内：'+parts+(flags.dra&&!includeDra?'；DRA 可勾选加入':'')+'）';
+}
 function preferredLibraryItems(items){
  const groups=new Map();
  for(const item of items){const key=[item.manufacturer||'',item.device,item.footprint,item.pins,item.parts].map(v=>String(v).trim().toUpperCase()).join('|');const old=groups.get(key);const score=i=>Number(!!i.pcb)+Number(i.model3d_status==='generated');if(!old||score(item)>score(old)||score(item)===score(old)&&String(item.created)>String(old.created))groups.set(key,item)}
@@ -10,13 +34,20 @@ function displayedLibraryItems(){return libraryVersions==='all'?libraryData.item
 function libraryOptions(value){return (state?.library_categories||[]).map(c=>`<option value="${c.id}" ${c.id===value?'selected':''}>${esc(c.label)}</option>`).join('')}
 async function libraryPage(){
  ++libraryFetch;document.body.classList.add('library-mode');location.hash='library';$('nav-library').classList.add('active');$('nav-editor').classList.remove('active');
- $('catalog').innerHTML=`<div class="catalog-bar"><h1>器件库</h1><p>分类保存 · 预览已生成版本 · 直接用于 Cadence</p><span class="spacer"></span><button onclick="editorPage()">返回编辑</button><button onclick="scanLibrary()">收录历史结果</button></div><div class="catalog-toolbar"><span>当前器件入库分类</span><select id="library-build-category" onchange="act({action:'library-category',category:this.value})">${libraryOptions(state?.project.library_category||state?.library_suggestion||'other')}</select><button id="library-add-current" onclick="addCurrentLibrary()">收录当前结果</button><span class="catalog-muted">验证通过后自动入库，分类可修改</span></div><div class="catalog-grid"><aside class="catalog-categories" id="library-categories"></aside><section class="catalog-items"><input class="catalog-search" id="library-search" placeholder="搜索器件、封装…" value="${esc(librarySearch)}" oninput="librarySearch=this.value;renderLibraryList()"><select id="library-versions" class="catalog-classify" aria-label="器件版本"><option value="preferred">优先完整版本（去重）</option><option value="all">全部版本</option></select><div id="library-version-count" class="catalog-muted"></div><div id="library-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择器件，查看符号、PCB 和库路径</div></section></div>`;
+ $('catalog').innerHTML=`<div class="catalog-bar"><h1>器件库</h1><p>分类保存 · 预览已生成版本 · 直接用于 Cadence</p><span class="spacer"></span><button onclick="editorPage()">返回编辑</button><button onclick="scanLibrary()">收录历史结果</button></div><div class="catalog-location" role="status"><strong id="library-location-count">正在读取器件库…</strong><code id="library-location-path"></code></div><div class="catalog-toolbar"><span>当前器件入库分类</span><select id="library-build-category" onchange="act({action:'library-category',category:this.value})">${libraryOptions(state?.project.library_category||state?.library_suggestion||'other')}</select><button id="library-add-current" onclick="addCurrentLibrary()">收录当前结果</button><span class="catalog-muted">验证通过后自动入库，分类可修改</span></div><div class="catalog-grid"><aside class="catalog-categories" id="library-categories"></aside><section class="catalog-items"><input class="catalog-search" id="library-search" placeholder="搜索器件、封装…" value="${esc(librarySearch)}" oninput="librarySearch=this.value;renderLibraryList()"><select id="library-versions" class="catalog-classify" aria-label="器件版本"><option value="preferred">优先完整版本（去重）</option><option value="all">全部版本</option></select><div id="library-version-count" class="catalog-muted"></div><div id="library-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择器件，查看符号、PCB 和库路径</div></section></div>`;
  $('library-versions').value=libraryVersions;$('library-versions').onchange=e=>{libraryVersions=e.target.value;renderLibraryList()};
  $('library-add-current').disabled=!state?.project.generated?.olb||state.job.busy;
  await loadLibrary();
 }
 function editorPage(hash=''){++libraryFetch;++libraryListFetch;document.body.classList.remove('library-mode');$('nav-library').classList.remove('active');$('nav-editor').classList.add('active');location.hash=hash;if(hash==='#pcb')pcbTab();else tab(false)}
-async function loadLibrary(){const ticket=++libraryListFetch,selection=libraryFetch;try{const data=await api('/api/library');if(ticket!==libraryListFetch||!$('library-list'))return;libraryData=data;if($('library-add-current'))$('library-add-current').disabled=!state?.project.generated?.olb||state.job.busy;if($('library-build-category')&&document.activeElement!==$('library-build-category'))$('library-build-category').value=state.project.library_category||state.library_suggestion;renderLibraryList();if(selection!==libraryFetch)return;if(librarySelected&&libraryData.items.some(i=>i.id===librarySelected))await selectLibrary(librarySelected);else if(libraryData.items.length&&!libraryCategory&&!librarySearch.trim())await selectLibrary(displayedLibraryItems()[0].id);else if(libraryData.items.length)$('library-detail').innerHTML='<div class="catalog-empty">请选择筛选结果中的器件</div>';else $('library-detail').innerHTML='<div class="catalog-empty"><strong>还没有收录器件</strong>生成并验证后会自动入库。<br>已有生成记录可点击“收录历史结果”。</div>'}catch(e){toast(e.message)}}
+async function loadLibrary(){const ticket=++libraryListFetch,selection=libraryFetch;try{const data=await api('/api/library');if(ticket!==libraryListFetch||!$('library-list'))return;libraryData=data;
+ $('library-location-count').textContent='当前库 · '+data.items.length+' 条版本记录';
+ $('library-location-path').textContent=data.library_path||'';
+ if($('library-add-current'))$('library-add-current').disabled=!state?.project.generated?.olb||state.job.busy;if($('library-build-category')&&document.activeElement!==$('library-build-category'))$('library-build-category').value=state.project.library_category||state.library_suggestion;renderLibraryList();if(selection!==libraryFetch)return;if(librarySelected&&libraryData.items.some(i=>i.id===librarySelected))await selectLibrary(librarySelected);else if(libraryData.items.length&&!libraryCategory&&!librarySearch.trim())await selectLibrary(displayedLibraryItems()[0].id);else if(libraryData.items.length)$('library-detail').innerHTML='<div class="catalog-empty">请选择筛选结果中的器件</div>';else $('library-detail').innerHTML='<div class="catalog-empty"><strong>还没有收录器件</strong>生成并验证后会自动入库。<br>已有生成记录可点击“收录历史结果”。</div>'}catch(e){
+ if(ticket!==libraryListFetch||!$('library-location-count'))return;
+ if(!$('library-location-path').textContent)$('library-location-count').textContent='器件库读取失败';
+ toast(e.message);
+ }}
 function renderLibraryList(){
  if(!libraryData||!$('library-list'))return;
  const visibleItems=displayedLibraryItems();$('library-version-count').textContent=libraryVersions==='all'?`全部 ${visibleItems.length} 个版本`:`显示 ${visibleItems.length} 个器件 · 折叠 ${libraryData.items.length-visibleItems.length} 个旧版本`;
@@ -37,7 +68,9 @@ function renderLibraryDetail(){
  const i=libraryDetail;if(!i||i.id!==librarySelected||!$('library-list'))return;
  $('library-preview')?._disposeModel?.();
  const pathRow=(key,label)=>`<div class="catalog-path"><label>${label}</label><code>${esc(i.paths[key]||'待添加')}</code><button data-copy-path="${key}" ${i.paths[key]?'':'disabled'}>复制路径</button></div>`;
- $('library-detail').innerHTML=`<h2>${esc(i.device)}</h2><div class="catalog-muted">${esc(i.footprint)} · ${i.pins} PIN · ${i.parts} PART · 版本 ${i.id.slice(0,8)}</div><select class="catalog-classify" id="library-category">${libraryOptions(i.category)}</select><div class="catalog-muted">更改分类后，库目录会更新，请重新复制路径。</div><div class="catalog-tabs">${[['symbol','原理符号'],['pcb','PCB 封装'],['3d','3D 模型']].map(([key,label])=>`<button data-library-preview="${key}" class="${libraryPreview===key?'selected':''}">${label}</button>`).join('')}<button style="margin-left:auto" onclick="renderLibraryPreview()">适应</button></div><div id="library-part-box"></div><div class="catalog-preview" id="library-preview"></div><div class="catalog-muted">已保存版本预览 · 2D 滚轮缩放 / 右键平移 · 3D 拖动旋转</div><div class="catalog-actions"><button class="primary" id="library-download">下载设计用库</button><button id="library-open">载入编辑</button></div><label class="catalog-dra"><input type="checkbox" id="library-include-dra">同时下载可编辑 DRA 源封装</label>${pathRow('capture','Capture 原理图库目录')}${pathRow('psmpath','Allegro · psmpath')}${pathRow('padpath','Allegro · padpath')}${pathRow('model3d','3D 模型目录')}<div class="catalog-actions"><button id="library-copy-pcb" ${i.pcb?'':'disabled'}>复制 PCB 两项路径</button><button id="library-copy-olb">复制 OLB 文件路径</button></div><div class="catalog-muted">Capture：Place Part → Add Library，选择 OLB 文件。<br>Allegro：User Preferences → Paths → Library，分别添加 psmpath / padpath。<br>同名封装的不同版本，请使用所选版本路径，避免同时加入冲突版本。</div><details><summary>库文件清单（不含日志和报告）</summary>${i.files.map(f=>`<div class="catalog-file">${esc(f.path)}</div>`).join('')}</details>`;
+ const flags=assetFlags(i);
+ const hasFullZip=state?.project?.generated?.library_item===i.id&&!!state.project.generated.archive;
+ $('library-detail').innerHTML=`<h2>${esc(i.device)}</h2><div class="catalog-muted">${esc(i.footprint)} · ${i.pins} PIN · ${i.parts} PART · 版本 ${i.id.slice(0,8)}</div><div class="catalog-delivery"><div id="asset-status" class="catalog-file-summary">正在核对本版本文件…</div><div class="catalog-actions"><button class="primary" id="library-download">${zipLabel(flags,false)}</button>${hasFullZip?'<button id="library-full-zip">完整工程 ZIP（含诊断）</button>':''}<button id="library-open">载入编辑</button></div><label class="catalog-dra"><input type="checkbox" id="library-include-dra">同时下载可编辑 DRA 源封装</label></div><select class="catalog-classify" id="library-category">${libraryOptions(i.category)}</select><div class="catalog-muted">更改分类后，库目录会更新，请重新复制路径。</div><div class="catalog-tabs">${[['symbol','原理符号'],['pcb','PCB 封装'],['3d','3D 模型']].map(([key,label])=>`<button data-library-preview="${key}" class="${libraryPreview===key?'selected':''}">${label}</button>`).join('')}<button style="margin-left:auto" onclick="renderLibraryPreview()">适应</button></div><div id="library-part-box"></div><div class="catalog-preview" id="library-preview"></div><div class="catalog-muted">已保存版本预览 · 2D 滚轮缩放 / 右键平移 · 3D 拖动旋转</div>${pathRow('capture','Capture 原理图库目录')}${pathRow('psmpath','Allegro · psmpath')}${pathRow('padpath','Allegro · padpath')}${pathRow('model3d','3D 模型目录')}<div class="catalog-actions"><button id="library-copy-pcb" ${i.pcb?'':'disabled'}>复制 PCB 两项路径</button><button id="library-copy-olb">复制 OLB 文件路径</button></div><div class="catalog-muted">Capture：Place Part → Add Library，选择 OLB 文件。<br>Allegro：User Preferences → Paths → Library，分别添加 psmpath / padpath。<br>同名封装的不同版本，请使用所选版本路径，避免同时加入冲突版本。</div><details><summary>库文件清单（不含日志和报告）</summary>${i.files.map(f=>`<div class="catalog-file">${esc(f.path)}</div>`).join('')}</details>`;
  $('library-category').onchange=async e=>{if(await act({action:'library-classify',id:i.id,category:e.target.value}))await loadLibrary()};
  if(i.manufacturer||i.review_notes?.length){const note=document.createElement('p');note.className='history-notice';note.textContent=[i.manufacturer?'厂家：'+i.manufacturer:'',...(i.review_notes||[])].filter(Boolean).join(' · ');$('library-detail').querySelector('h2').after(note)}
  $('library-detail').querySelectorAll('[data-library-preview]').forEach(b=>b.onclick=()=>{libraryPreview=b.dataset.libraryPreview;renderLibraryDetail()});
@@ -45,6 +78,9 @@ function renderLibraryDetail(){
  $('library-copy-pcb').onclick=()=>copyLibraryText(`psmpath: ${i.paths.psmpath}\npadpath: ${i.paths.padpath}`);
  $('library-copy-olb').onclick=()=>copyLibraryText(i.paths.capture+pathSeparator(i.paths.capture)+i.files.find(f=>f.path.toLowerCase().endsWith('.olb')).path.split('/').pop());
  $('library-download').onclick=()=>downloadLibrary(i.id,$('library-include-dra').checked);
+ $('library-include-dra').onchange=()=>{$('library-download').textContent=zipLabel(flags,$('library-include-dra').checked)};
+ if($('library-full-zip'))$('library-full-zip').onclick=()=>downloadCadence('/api/download?full=1',(i.device||'device')+'-full-project.zip');
+ fillAssetStatus(i,false);
  $('library-open').onclick=async()=>{if(state.job.busy){toast('请等待当前生成任务完成');return}if(!confirm('载入这个已保存版本进行编辑？当前项目可通过“撤销”恢复。'))return;if($('pcb').dataset.dirty==='true'&&!await savePCB(false))return;if(await act({action:'library-open',id:i.id})){$('pcb').dataset.dirty='false';editorPage();fit();render();tab(false)}};
  $('library-detail').scrollTop=0;
  const siblings=libraryData.items.filter(v=>v.id!==i.id&&v.device===i.device&&v.footprint===i.footprint&&((!i.pcb&&v.pcb)||(i.model3d_status!=='generated'&&v.model3d_status==='generated')));

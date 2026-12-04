@@ -35,6 +35,10 @@ body.library-mode .workflow-guide{display:none}@media(max-width:800px){.workflow
 function nextWorkflowStep(s, mode, dirty=false){
  const p=s.project, pcb=p.pcb||{};
  if(s.job.busy)return {title:s.job.message,detail:'正在处理，请等待当前任务完成。',label:'处理中',action:'busy'};
+ if(s.job.failure?.retry_action)return {
+  title:s.job.failure.title,detail:s.job.failure.reason||s.job.failure.recovery,
+  label:'查看恢复办法',action:'build-failure'
+ };
  if(s.import_package)return {
   title:'选择规格书封装版本',
   detail:s.import_package.name+' 已保留，选择与实物对应的封装即可继续。',
@@ -65,6 +69,7 @@ function workflowNext(){
  if(action==='import'){pick('import');return}
  if(action==='import-package'){importPackageDialog();return}
  if(action==='import-recovery'){importRecoveryDialog();return}
+ if(action==='build-failure'){buildFailureDialog(state.job.failure);return}
  if(action==='download'){downloadResult();return}
  if(action==='build'){requestBuild();return}
  editorPage(action==='pcb'?'#pcb':'');
@@ -91,7 +96,7 @@ const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>
 function toast(s){$('toast').textContent=s;$('toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').style.display='none',6500)}
 async function api(path,data){let r=await fetch(path,{method:data?'POST':'GET',headers:{'X-Workspace-Token':TOKEN,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});let j=await r.json();if(r.status===403&&!data){location.reload();throw Error('服务已重启，正在重新连接')}if(!r.ok)throw Error(j.error||'请求失败');return j}
 async function act(data){if(requestBusy){toast('正在保存，请稍候');return false}requestBusy=true;try{state=await api('/api/action',data);lastBusy=!!state.job.busy;if(['new','resume','demo','undo','library-open'].includes(data.action))$('pcb').dataset.dirty='false';render();return true}catch(e){toast(e.message);return false}finally{requestBusy=false}}
-async function refresh(){try{let wasEmpty=!state,reconnected=connectionLost;let s=await api('/api/state');let completed=lastBusy&&!s.job.busy;lastBusy=s.job.busy;state=s;connectionLost=false;if(completed&&!s.job.error&&importPending)$('pcb').dataset.dirty='false';if(s.job.busy||completed||!view||reconnected)render();if(wasEmpty&&location.hash==='#pcb')pcbTab();if(wasEmpty&&location.hash==='#library')libraryPage();if(wasEmpty&&location.hash==='#history')historyPage();if(completed&&document.body.classList.contains('library-mode')){if(document.body.dataset.catalog==='history')historyPage(true);else loadLibrary()}if(completed){if(s.import_package&&importPending){if(!$('dialog').open)importPackageDialog()}else if(s.job.error)toast(s.job.error);else if(s.project.generated?.library_error)toast(s.project.generated.library_error);else if(importPending){fit();draw();toast('默认布局已生成，可直接调整；需要拆分时点击“多 PART”')}importPending=false;if(s.reference)referenceDialog()}}catch(e){connectionLost=true;$('status').classList.add('error');$('status').textContent='本地服务连接中断，正在重试；请保持器件助手启动器运行。当前页面：'+location.host}setTimeout(refresh,900)}
+async function refresh(){try{let wasEmpty=!state,reconnected=connectionLost;let s=await api('/api/state');let completed=lastBusy&&!s.job.busy;lastBusy=s.job.busy;state=s;connectionLost=false;if(completed&&!s.job.error&&importPending)$('pcb').dataset.dirty='false';if(s.job.busy||completed||!view||reconnected)render();if(wasEmpty&&location.hash==='#pcb')pcbTab();if(wasEmpty&&location.hash==='#library')libraryPage();if(wasEmpty&&location.hash==='#history')historyPage();if(completed&&document.body.classList.contains('library-mode')){if(document.body.dataset.catalog==='history')historyPage(true);else loadLibrary()}if(completed){if(s.import_package&&importPending){if(!$('dialog').open)importPackageDialog()}else if(s.job.failure && !$('dialog').open)buildFailureDialog(s.job.failure);else if(s.job.error)toast(s.job.error);else if(s.project.generated?.library_error)toast(s.project.generated.library_error);else if(importPending){fit();draw();toast('默认布局已生成，可直接调整；需要拆分时点击“多 PART”')}importPending=false;if(s.reference)referenceDialog()}}catch(e){connectionLost=true;$('status').classList.add('error');$('status').textContent='本地服务连接中断，正在重试；请保持器件助手启动器运行。当前页面：'+location.host}setTimeout(refresh,900)}
 function render(){if(!state)return;let p=state.project;document.body.classList.toggle('no-pins',!p.pins.length);for(let [id,key] of [['device','device'],['footprint','footprint'],['expected','expected_count'],['profile','profile']])if(document.activeElement!==$(id))$(id).value=p[key]??'';let parts=Object.keys(p.parts);if(!parts.includes(activePart))activePart=parts[0]||'A';$('part').innerHTML=parts.map(k=>`<option value="${esc(k)}">${esc(k)} · ${esc(p.parts[k])}</option>`).join('');$('part').value=activePart;$('count').textContent=p.pins.length+' pins';$('issue-count').textContent=state.issues.length?`(${state.issues.length})`:'';$('build').disabled=state.job.busy||!p.pins.length;$('build').title=state.issues.length?state.issues[0].text:!p.footprint?'请填写 PCB 封装名称':'生成 OLB 并逐脚回读验证';$('busybar').style.display=state.job.busy?'block':'none';$('status').classList.toggle('error',!!state.job.error);$('status').textContent=state.job.error|| (state.job.busy?state.job.message:state.issues.length?`${p.pins.length} 个引脚 · ${state.issues.length} 项待核对 · 修改自动保存`:state.job.message);$('source-name').textContent=p.sources.length?p.sources.map(s=>s.path.split(/[\\/]/).pop()).join(' · '):'资料保存在本机，不上传云端';renderLayoutTemplate();renderTable();renderIssues();renderPCB();draw();renderProgress();renderWorkflow();$('download').style.display=p.generated?.olb?'inline-block':'none'}
 function renderTable(){if(!state)return;let term=$('search').value.toLowerCase(),bad=new Set(state.issues.map(i=>i.pin));$('pins').innerHTML=state.project.pins.filter(p=>(p.part||'A')===activePart&&`${p.id} ${p.name}`.toLowerCase().includes(term)).map(p=>`<tr class="${bad.has(p.id)?'issue':''}" data-pin="${esc(p.id)}"><td>${esc(p.id)}</td><td title="${esc(p.name)}">${esc(p.name)}</td><td><span class="type">${esc(p.type||'待定')}</span></td></tr>`).join('');$('pins').querySelectorAll('tr').forEach(r=>r.onclick=()=>editDialog(r.dataset.pin))}
 function renderIssues(){$('review').innerHTML=state.issues.length?state.issues.map((i,n)=>`<div class="issue-card">${esc(i.text)}<br><button data-issue="${n}">${i.blocking?'编辑修正':'已核对，确认此项'}</button></div>`).join(''):'<div class="empty-icon">✓</div><h3>符号引脚检查通过</h3><p>仅符号 OLB 可直接生成；联合生成还需在“PCB 封装”页确认尺寸、方向和工艺参数。</p><button onclick="pcbTab()">查看 PCB 参数</button>';if(state.project.generated)$('review').innerHTML+=`<div class="issue-card">${state.project.generated.warning?esc(state.project.generated.warning):state.project.generated.report?.pcb?'符号 + PCB 已生成并通过毫米物理尺寸回读验证':'OLB 已生成并通过回读验证'}<div class="source">${esc(state.project.generated.olb)}</div></div>`;$('review').querySelectorAll('[data-issue]').forEach(b=>b.onclick=()=>{let i=state.issues[+b.dataset.issue];i.blocking?i.pin?editDialog(i.pin):toast(i.text):act({action:'confirm',key:i.key})})}
@@ -193,6 +198,22 @@ function downloadResult(){downloadDesignDialog()}
 window.addEventListener('beforeunload',e=>{if($('pcb')?.dataset.dirty==='true'){e.preventDefault();e.returnValue=''}});
 function metadata(relayout=false){act({action:'metadata',device:$('device').value,footprint:$('footprint').value,expected_count:$('expected').value,profile:$('profile').value,relayout})}
 function dialog(html){$('dialog').classList.remove('usage-dialog');$('dialog').innerHTML=html;$('dialog').showModal()}function closeDialog(){$('dialog').close()}
+function buildFailureDialog(failure){
+ clearTimeout(toastTimer);
+ $('toast').style.display='none';
+ dialog(`<h2>${esc(failure.title)}</h2>
+ ${failure.reason?`<p>${esc(failure.reason)}</p>`:''}
+ <p>${esc(failure.recovery)}</p>
+ <p class="catalog-muted">详细信息见本地诊断日志 last-web-error.json。</p>
+ <div class="actions"><button onclick="closeDialog()">关闭</button>
+ ${failure.retry_action?'<button class="primary" id="retry-build">用原项目重试</button>':''}</div>`);
+ const retry=$('retry-build');
+ if(retry)retry.onclick=()=>{
+  closeDialog();
+  $('build-mode').value=failure.retry_action;
+  requestBuild();
+ };
+}
 function partsDialog(imported=false){dialog(`<h2>${imported?'默认单 PART 布局已生成':'多 PART 管理'}</h2><p>先按默认规则生成完整布局。复杂器件可选择按功能拆分，所有 PART 共用一个物理封装。</p><div class="field"><label>每个 PART 建议最多引脚数</label><input type="number" id="maximum" min="8" max="500" value="64"></div><div class="actions"><button onclick="closeDialog()">${imported?'保留单 PART':'取消'}</button>${imported?'':'<button onclick="saveParts(\'merge\')">合并单 PART</button>'}<button class="primary" onclick="saveParts('split')">按功能拆分</button></div>`)}
 async function saveParts(action){if(await act({action,...(action==='split'?{maximum:$('maximum').value}:{})}))closeDialog()}
 function editDialog(id){let p=state.project.pins.find(p=>p.id===id);if(!p)return;dialog(`<h2>${esc(p.id)} · 编辑引脚</h2><div class="field"><label>信号名称</label><input id="pin-name" value="${esc(p.name)}"></div><div class="field"><label>电气类型</label><select id="pin-type"><option value="">请选择</option>${['PWR','GND','NC','IN','OUT','IO','ANA','PASS'].map(t=>`<option ${t===p.type?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label>位置</label><select id="pin-side">${Object.entries({TOP:'上侧',BOT:'下侧',LEFT:'左侧',RIGHT:'右侧'}).map(([k,v])=>`<option value="${k}" ${k===p.side?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>所属 PART</label><select id="pin-part">${Object.keys(state.project.parts).map(k=>`<option ${k===(p.part||'A')?'selected':''}>${esc(k)}</option>`).join('')}</select></div><div class="source">来源页码：${esc(p.page||'—')}\n${esc(p.raw||'手工录入')}</div><div class="actions"><button onclick="closeDialog()">取消</button><button class="primary" id="pin-save">保存修改</button></div>`);$('pin-save').onclick=async()=>{if(await act({action:'edit',id,values:{name:$('pin-name').value,type:$('pin-type').value,side:$('pin-side').value,part:$('pin-part').value}}))closeDialog()}}
@@ -204,12 +225,12 @@ function importPackageDialog(){
  if(!pending)return;
  const options=pending.options.map((option,index)=>`<button data-package-index="${index}">${esc(option.name)} · PDF 第 ${option.page} 页</button>`).join('');
  dialog(`<h2>选择规格书封装版本</h2>
- <p>${esc(pending.name)} 包含不同封装的引脚表。</p>
+ <p>${esc(pending.name)} · ${pending.selector==='template'?'请选择与实物订货料号一致的已核对模板。':'包含不同封装的引脚表。'}</p>
  <div class="actions">${options}</div>
  <div class="actions"><button onclick="closeDialog()">稍后</button><button id="dismiss-package-pdf">忽略本次 PDF</button></div>`);
  $('dialog').querySelectorAll('[data-package-index]').forEach(button=>button.onclick=async()=>{
   const option=pending.options[Number(button.dataset.packageIndex)];
-  if(await act({action:'import-package',id:pending.id,package:option.name})){
+  if(await act({action:'import-package',id:pending.id,[pending.selector]:option.name})){
    importPending=true;
    closeDialog();
   }

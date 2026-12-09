@@ -46,7 +46,7 @@ function nextWorkflowStep(s, mode, dirty=false){
  };
  if(s.import_recovery)return {
   title:'规格书需要补充引脚',
-  detail:s.import_recovery.name+(s.import_recovery.package?'（'+s.import_recovery.package+'）':'')+' 已保留，可导入引脚 CSV 继续。',
+  detail:s.import_recovery.name+(s.import_recovery.package?'（'+s.import_recovery.package+'）':'')+' 已保留，可用 AI 识别或导入引脚 CSV 继续。',
   label:'补充引脚',action:'import-recovery'
  };
  if(!p.pins.length)return {title:'第一步：导入器件资料',detail:'拖入 PDF、CSV 或已保存的项目，先生成完整的默认引脚布局。',label:'导入资料',action:'import'};
@@ -55,7 +55,11 @@ function nextWorkflowStep(s, mode, dirty=false){
  if(!p.device||!p.footprint)return {title:!p.device?'填写器件名称':'填写 PCB 封装名称',detail:'封装名称用于 Capture 与 PCB 的关联，请与目标封装一致。',label:'填写名称',action:!p.device?'device':'footprint'};
  if(mode==='build-all'&&(!pcb.spec||!pcb.confirmed||(pcb.needs||[]).length))return {title:'核对 PCB 尺寸和工艺参数',detail:pcb.needs?.length?pcb.needs.join('；'):'确认顶视方向、缺球、铜／阻焊／锡膏尺寸与器件高度。',label:'核对 PCB',action:'pcb'};
  if(p.generated?.olb)return {title:'已有生成结果，可下载或收录到器件库',detail:p.generated.warning||'下载设计用库；需要继续调整时，可修改参数后重新生成。',label:'下载结果',action:'download'};
- return {title:'资料已就绪，可以生成并验证',detail:mode==='build-all'?'将生成 OLB 与 PCB，并执行原生回读校验。':'当前选择仅生成原理符号 OLB。',label:'生成并验证',action:'build'};
+ const includesStep=p.model3d?.enabled&&s.model3d_available;
+ const files=includesStep?'OLB、PCB 与 STEP':'OLB 与 PCB';
+ const review=pcb.review_method==='automatic'?'PCB 参数已自动核对。':'';
+ const stepNote=pcb.model3d_review_note||(p.model3d?.enabled&&!s.model3d_available?'当前缺少 3D 引擎。':'');
+ return {title:'资料已就绪，可以生成并验证',detail:mode==='build-all'?review+'将生成 '+files+' 并回读校验。'+stepNote:'当前选择仅生成原理符号 OLB。',label:'生成并验证',action:'build'};
 }
 function renderWorkflow(){
  if(!state)return;
@@ -84,6 +88,7 @@ function usageGuide(){
  <div class="usage-card"><strong>规格书在哪里？</strong><p>器件详情向下滚动到“规格书”，可打开归档 PDF 或补充上传；按厂家和型号区分。已有来源可点“补齐已有规格书”，缺失的显示待补，不借用相似型号。</p></div>
  <div class="usage-card"><strong>做好的器件怎样积累？</strong><p>“器件库”按分类长期保存库文件和规格书。默认优先显示原理符号、PCB、3D 齐全的最新版本，旧版本可在“全部版本”查看。DIP 排母在“连接器 / DIP”分类中，搜索 LAIL 或 2X20 即可。</p><p>以前只保存在验证目录的样例，可从“历史封装检索”选中，点击“收录到器件库”。文件会复制入库，原历史目录移动后仍可预览、下载。历史收录保留原验收范围，不代表自动通过目标工程验收。</p></div>
  <div class="usage-card"><strong>只需要原理符号</strong><p>在底部“生成内容”选择“仅符号 OLB”，无需填写 CSP／BGA 参数。原生生成需先设置本机 Cadence 环境。</p></div>
+ <div class="usage-card"><strong>哪些参数会自动核对？</strong><p>匹配已核对规格书版本时，系统检查脚号、毫米尺寸及封装方向。3D 尺寸齐全时随联合生成输出 STEP。PCB 和 3D 页可以查看来源、修改参数或关闭联合生成 STEP。</p></div>
  <div class="usage-card"><strong>尺寸从哪里来？</strong><p>优先核对对应型号规格书的推荐焊盘；机械尺寸、铜、阻焊和锡膏分别处理。默认工艺值是参考值。英制 0402 通常对应公制 1005（本体约 1.0 × 0.5 mm），不能与公制 0402 混用，也不能等比放大为其他尺寸。</p></div>
  <div class="usage-card"><strong>下载后怎么用？</strong><p>Capture 添加 OLB。Allegro 的 psmpath 指向 PSM 文件夹，padpath 指向 PAD 文件夹。器件库详情可复制这些路径；异形焊盘的 SSM 与 PSM 一起保留；可编辑源文件 DRA 按需下载。STEP 用于三维核对，尚需在 Allegro 中关联。</p></div>
  <details><summary>本轮参考资料与采用边界</summary><p><a href="https://klc.kicad.org/" target="_blank" rel="noopener noreferrer">KiCad 官方库规范</a>：借鉴按功能分类、规格书优先和自动检查。其网格、图层和数值约定不直接替代 Cadence 规则。<br><a href="https://www.vishay.com/docs/60119/landpatterns.pdf" target="_blank" rel="noopener noreferrer">Vishay 60119 焊盘参考</a>：适用于文中列出的薄膜电阻系列，不能当作所有 0402 的统一模板。</p></details>
@@ -170,7 +175,7 @@ async function requestBuild(){
  if(!state||state.job.busy)return;
  if($('build-mode').value==='build-all'&&$('pcb').dataset.dirty==='true'){
    if(!await savePCB(false))return;
-   pcbTab();toast('已保存修改并更新预览，请核对后确认参数，再生成');return;
+   pcbTab();toast('已更新预览，核对后点「确认此版参数」');return;
  }
  const p=state.project;
  if($('device').value!==p.device||$('footprint').value!==p.footprint||String($('expected').value)!==String(p.expected_count??'')||$('profile').value!==p.profile){
@@ -188,11 +193,11 @@ function pcbTab(){$('stage').style.display='none';$('review').style.display='non
 const pcbFields=[['name','封装名（英文）'],['w','本体 X · mm'],['h','本体 Y · mm'],['px','间距 X · mm'],['py','参考间距 Y · mm'],['rowpitch','各行 Y 间距（逗号分隔 · mm）'],['rows','行名（如 ABCDE）'],['cols','列数'],['cx','阵列中心 X · mm'],['cy','阵列中心 Y · mm'],['ox','光学中心 X · mm'],['oy','光学中心 Y · mm'],['missing','缺球脚号（逗号分隔）'],['ball','球径 · mm'],['pad','铜径 · mm'],['mask','阻焊每侧扩展 · mm'],['paste','锡膏直径 · mm'],['court','Courtyard 外扩 · mm'],['z','器件最大高度 Z · mm']];
 function renderPCB(){if(state.project.pcb?.spec?.kind==='pth_connector'){renderThroughHolePCB();return}if(state.project.pcb?.spec?.kind==='polygon_smd'){renderPolygonPCB();return}if($('pcb').dataset.dirty==='true'||$('pcb').contains(document.activeElement))return;let pcb=state.project.pcb||{},s=pcb.spec||{},v={name:s.name||state.project.device.replace(/[^A-Za-z0-9_]/g,'')||'DEVICE',w:s.body?.[0],h:s.body?.[1],px:s.pitch?.[0],py:s.pitch?.[1],rowpitch:s.row_pitch_y?.join(','),rows:s.rows,cols:s.cols,cx:s.centers?.BGA?.[0],cy:s.centers?.BGA?.[1],ox:s.centers?.OPT?.[0],oy:s.centers?.OPT?.[1],missing:s.missing?.join(','),ball:s.ball_dia,pad:s.pad_dia,mask:s.mask_margin??.0508,paste:s.paste_dia,court:s.courtyard_excess??.25,z:s.height_max};
  const opened=new Map([...$('pcb').querySelectorAll('details[id]')].map(e=>[e.id,e.open]));
- $('pcb').innerHTML=`<p class="pcb-note">CSP / BGA · 顶视图（焊球朝下）· 本体中心为原点 · +Y 向上 · 参数与输出数据库均为 mm，精度 4 位；独立命名焊盘避免旧 PAD 串用，生成后验证 mm / mil 导入。支持滚轮缩放预览。</p>${pcb.needs?.length?`<div class="pcb-warning">待补齐：${pcb.needs.map(esc).join('；')}</div>`:''}<div class="pcb-grid"><div>${s.body?`<div class="pcb-metrics"><div><small>本体尺寸 · mm</small>${s.body.join(' × ')}</div><div><small>阵列间距 · mm</small>${s.pitch.join(' × ')}${s.row_pitch_y?'<small>支持逐行非等距</small>':''}</div><div><small>球阵列</small>${s.rows.length} 行 × ${s.cols} 列 · ${state.pcb_preview.length} 脚</div><div><small>铜 / 阻焊 / 锡膏直径</small>${s.pad_dia} / ${+(s.pad_dia+2*s.mask_margin).toFixed(4)} / ${s.paste_dia} mm<small>铜径 ${+(s.pad_dia/.0254).toFixed(4)} mil</small></div></div>`:''}<details id="pcb-parameters" ${s.body?'':'open'}><summary>调整尺寸与工艺参数</summary>${[['mechanical','本体与球阵列',['name','w','h','px','py','rowpitch','rows','cols','ball','z']],['centers','中心与缺球位置',['cx','cy','ox','oy','missing']],['process','焊盘与工艺',['pad','mask','paste','court']]].map(([group,title,keys])=>`<details class="pcb-parameter-group" id="pcb-group-${group}" ${group==='mechanical'?'open':''}><summary>${title}</summary><div class="pcb-fields" style="margin-top:12px">${pcbFields.filter(([k])=>keys.includes(k)).map(([k,label])=>`<div class="field"><label for="pcb-${k}">${label}</label><input id="pcb-${k}" value="${esc(typeof (v[k]??pcb.draft?.[k])==='number'?+(v[k]??pcb.draft?.[k]).toFixed(8):(v[k]??pcb.draft?.[k]??''))}" ${['name','rows','missing','rowpitch'].includes(k)?'':`type="number" step="any"`} oninput="pcbChanged()"></div>`).join('')}</div></details>`).join('')}</details><label class="pcb-check"><input id="pcb-confirm" type="checkbox" ${pcb.confirmed?'checked':''}> 我已核对机械尺寸、顶视方向及缺球位，并接受当前铜 / 阻焊 / 锡膏工艺值。</label><p id="pcb-draft-status" class="pcb-note" role="status"></p><div class="actions"><button onclick="savePCB(false)">保存并更新预览</button><button class="primary" onclick="savePCB(true)">确认参数</button></div></div><div><div class="pcb-layers">${Object.entries({pins:'脚号',refs:'REF',centers:'中心标记',bound:'Place Bound'}).map(([k,label])=>`<label><input type="checkbox" ${pcbLayers[k]?'checked':''} onchange="pcbLayers.${k}=this.checked;drawPCB()">${label}</label>`).join('')}</div><div class="pcb-preview" id="pcb-preview"></div><p class="pcb-preview-note">滚轮缩放 · 右键平移 · REF 线宽 0.15 mm · 中心十字线宽 0<br>最大高度：${s.height_max==null?'待填写':esc(s.height_max)+' mm'} · Place Bound 为独立放置区域</p>${(pcb.notes||[]).map(n=>`<p class="pcb-note">${esc(n)}</p>`).join('')}<p class="pcb-note">${pcb.confirmed?'✓ 参数已确认，可联合生成':'待核对 · 工艺值属于参考预设，尚未确认'}</p><details><summary>查看规格书尺寸来源</summary><div class="source">${(pcb.sources||[]).map(x=>`p${x.page} · ${esc(x.field)}: ${esc(x.text)}`).join('<br>')||'暂无自动提取来源，手工填写值请对照规格书。'}</div></details></div></div>`;
+ $('pcb').innerHTML=`<p class="pcb-note">CSP / BGA · 顶视图（焊球朝下）· 本体中心为原点 · +Y 向上 · 参数与输出数据库均为 mm，精度 4 位；独立命名焊盘避免旧 PAD 串用，生成后验证 mm / mil 导入。支持滚轮缩放预览。</p>${pcb.needs?.length?`<div class="pcb-warning">待补齐：${pcb.needs.map(esc).join('；')}</div>`:''}<div class="pcb-grid"><div>${s.body?`<div class="pcb-metrics"><div><small>本体尺寸 · mm</small>${s.body.join(' × ')}</div><div><small>阵列间距 · mm</small>${s.pitch.join(' × ')}${s.row_pitch_y?'<small>支持逐行非等距</small>':''}</div><div><small>球阵列</small>${s.rows.length} 行 × ${s.cols} 列 · ${state.pcb_preview.length} 脚</div><div><small>铜 / 阻焊 / 锡膏直径</small>${s.pad_dia} / ${+(s.pad_dia+2*s.mask_margin).toFixed(4)} / ${s.paste_dia} mm<small>铜径 ${+(s.pad_dia/.0254).toFixed(4)} mil</small></div></div>`:''}<details id="pcb-parameters" ${s.body?'':'open'}><summary>调整尺寸与工艺参数</summary>${[['mechanical','本体与球阵列',['name','w','h','px','py','rowpitch','rows','cols','ball','z']],['centers','中心与缺球位置',['cx','cy','ox','oy','missing']],['process','焊盘与工艺',['pad','mask','paste','court']]].map(([group,title,keys])=>`<details class="pcb-parameter-group" id="pcb-group-${group}" ${group==='mechanical'?'open':''}><summary>${title}</summary><div class="pcb-fields" style="margin-top:12px">${pcbFields.filter(([k])=>keys.includes(k) && (s.package_family!=='bga'||!['ox','oy'].includes(k))).map(([k,label])=>`<div class="field"><label for="pcb-${k}">${label}</label><input id="pcb-${k}" value="${esc(typeof (v[k]??pcb.draft?.[k])==='number'?+(v[k]??pcb.draft?.[k]).toFixed(8):(v[k]??pcb.draft?.[k]??''))}" ${['name','rows','missing','rowpitch'].includes(k)?'':`type="number" step="any"`} oninput="pcbChanged()"></div>`).join('')}</div></details>`).join('')}</details><p id="pcb-draft-status" class="pcb-note" role="status"></p><div class="actions"><button onclick="savePCB(false)">保存并更新预览</button><button class="primary" onclick="savePCB(true)">确认此版参数</button></div></div><div><div class="pcb-layers">${Object.entries({pins:'脚号',refs:'REF',centers:'中心标记',bound:'Place Bound'}).map(([k,label])=>`<label><input type="checkbox" ${pcbLayers[k]?'checked':''} onchange="pcbLayers.${k}=this.checked;drawPCB()">${label}</label>`).join('')}</div><div class="pcb-preview" id="pcb-preview"></div><p class="pcb-preview-note">滚轮缩放 · 右键平移 · REF 线宽 0.15 mm · 中心十字线宽 0<br>最大高度：${s.height_max==null?'待填写':esc(s.height_max)+' mm'} · Place Bound 为独立放置区域</p>${(pcb.notes||[]).map(n=>`<p class="pcb-note">${esc(n)}</p>`).join('')}<p class="pcb-note">${esc(pcbReviewStatus(pcb))}</p><details><summary>查看规格书尺寸来源</summary><div class="source">${(pcb.sources||[]).map(x=>`p${x.page} · ${esc(x.field)}: ${esc(x.text)}`).join('<br>')||'暂无自动提取来源，手工填写值请对照规格书。'}</div></details></div></div>`;
  for(const [id,open] of opened){if($(id))$(id).open=open}
  drawPCB();bindPCBPreview();}
-function pcbChanged(){$('pcb').dataset.dirty='true';renderWorkflow();$('pcb-confirm').checked=false;$('pcb-draft-status').textContent='参数已修改，尚未保存；生成前会先保存并要求重新确认'}
-async function savePCB(confirming){try{let old=state.project.pcb?.spec||{},val=k=>$('pcb-'+k).value.trim(),num=k=>{if(!val(k)){let input=$('pcb-'+k);for(let el=input.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;input.focus();throw Error('请填写 '+pcbFields.find(x=>x[0]===k)[1])};let n=Number(val(k));if(!Number.isFinite(n))throw Error('尺寸无效');return n};let w=num('w'),h=num('h'),px=num('px'),py=num('py'),cx=num('cx'),cy=num('cy'),rows=val('rows').toUpperCase(),cols=num('cols'),rowPitch=val('rowpitch')?val('rowpitch').split(/[,，\s]+/).map(Number):Array(rows.length-1).fill(py);if(rowPitch.length!==rows.length-1||rowPitch.some(x=>!Number.isFinite(x)||x<=0))throw Error('Y 方向逐行间距须有 '+(rows.length-1)+' 个正数');let rowSpan=rowPitch.reduce((a,b)=>a+b,0);let spec={...old,name:val('name'),descr:'CSP/BGA top view; mm',body:[w,h],pitch:[px,py],row_pitch_y:rowPitch,rows,cols,missing:val('missing').split(/[,，\s]+/).filter(Boolean),edge:{left_to_col1:w/2+cx-(cols-1)*px/2,right_to_colN:w/2-cx-(cols-1)*px/2,top_to_rowA:(h-rowSpan)/2-cy,bottom_to_rowN:(h-rowSpan)/2+cy},centers:{BGA:[cx,cy],OPT:[num('ox'),num('oy')]},ball_dia:num('ball'),pad_dia:num('pad'),mask_margin:num('mask'),paste_dia:num('paste'),courtyard_excess:num('court'),height_max:num('z'),height_min:old.height_min||0,kicad_version:6};if(confirming&&!$('pcb-confirm').checked){toast('请先勾选参数核对与工艺确认');return}if(!await act({action:'pcb',spec,confirmed:confirming}))return false;$('pcb').dataset.dirty='false';document.activeElement.blur();renderPCB();renderWorkflow();toast(confirming?'参数已确认，可以生成':'已保存修改并更新预览');return true}catch(e){toast(e.message);return false}}
+function pcbChanged(){$('pcb').dataset.dirty='true';renderWorkflow();$('pcb-draft-status').textContent='参数已修改，可更新预览或直接确认此版参数。'}
+async function savePCB(confirming){try{let old=state.project.pcb?.spec||{},val=k=>$('pcb-'+k).value.trim(),num=k=>{if(!val(k)){let input=$('pcb-'+k);for(let el=input.parentElement;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;input.focus();throw Error('请填写 '+pcbFields.find(x=>x[0]===k)[1])};let n=Number(val(k));if(!Number.isFinite(n))throw Error('尺寸无效');return n};let w=num('w'),h=num('h'),px=num('px'),py=num('py'),cx=num('cx'),cy=num('cy'),rows=val('rows').toUpperCase(),cols=num('cols'),rowPitch=val('rowpitch')?val('rowpitch').split(/[,，\s]+/).map(Number):Array(rows.length-1).fill(py);if(rowPitch.length!==rows.length-1||rowPitch.some(x=>!Number.isFinite(x)||x<=0))throw Error('Y 方向逐行间距须有 '+(rows.length-1)+' 个正数');let rowSpan=rowPitch.reduce((a,b)=>a+b,0);let spec={...old,name:val('name'),descr:'CSP/BGA top view; mm',body:[w,h],pitch:[px,py],row_pitch_y:rowPitch,rows,cols,missing:val('missing').split(/[,，\s]+/).filter(Boolean),edge:{left_to_col1:w/2+cx-(cols-1)*px/2,right_to_colN:w/2-cx-(cols-1)*px/2,top_to_rowA:(h-rowSpan)/2-cy,bottom_to_rowN:(h-rowSpan)/2+cy},centers:{BGA:[cx,cy],OPT:old.package_family==='bga'?[0,0]:[num('ox'),num('oy')]},ball_dia:num('ball'),pad_dia:num('pad'),mask_margin:num('mask'),paste_dia:num('paste'),courtyard_excess:num('court'),height_max:num('z'),height_min:old.height_min||0,kicad_version:6};if(!await act({action:'pcb',spec,confirmed:confirming}))return false;$('pcb').dataset.dirty='false';document.activeElement.blur();renderPCB();renderWorkflow();toast(confirming?'参数已确认，可以生成':'已保存修改并更新预览');return true}catch(e){toast(e.message);return false}}
 function downloadResult(){downloadDesignDialog()}
 
 window.addEventListener('beforeunload',e=>{if($('pcb')?.dataset.dirty==='true'){e.preventDefault();e.returnValue=''}});
@@ -219,7 +224,7 @@ async function saveParts(action){if(await act({action,...(action==='split'?{maxi
 function editDialog(id){let p=state.project.pins.find(p=>p.id===id);if(!p)return;dialog(`<h2>${esc(p.id)} · 编辑引脚</h2><div class="field"><label>信号名称</label><input id="pin-name" value="${esc(p.name)}"></div><div class="field"><label>电气类型</label><select id="pin-type"><option value="">请选择</option>${['PWR','GND','NC','IN','OUT','IO','ANA','PASS'].map(t=>`<option ${t===p.type?'selected':''}>${t}</option>`).join('')}</select></div><div class="field"><label>位置</label><select id="pin-side">${Object.entries({TOP:'上侧',BOT:'下侧',LEFT:'左侧',RIGHT:'右侧'}).map(([k,v])=>`<option value="${k}" ${k===p.side?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>所属 PART</label><select id="pin-part">${Object.keys(state.project.parts).map(k=>`<option ${k===(p.part||'A')?'selected':''}>${esc(k)}</option>`).join('')}</select></div><div class="source">来源页码：${esc(p.page||'—')}\n${esc(p.raw||'手工录入')}</div><div class="actions"><button onclick="closeDialog()">取消</button><button class="primary" id="pin-save">保存修改</button></div>`);$('pin-save').onclick=async()=>{if(await act({action:'edit',id,values:{name:$('pin-name').value,type:$('pin-type').value,side:$('pin-side').value,part:$('pin-part').value}}))closeDialog()}}
 function referenceDialog(){let r=state.reference.result;dialog(`<h2>截图布局识别完成</h2><p>匹配 ${r.matched} 个引脚，未匹配 ${r.unmatched} 个。${esc(r.note)}</p><p>只调整当前 PART 的位置与顺序，不修改脚号和名称。</p><div class="actions"><button onclick="closeDialog()">暂不应用</button><button class="primary" onclick="applyReferenceLayout()">应用到当前 PART</button></div>`)}
 async function applyReferenceLayout(){if(await act({action:'apply-reference'}))closeDialog()}
-function environmentDialog(){dialog(`<h2>OrCAD 本机环境</h2><p>首次使用时设置本机 Cadence 路径。导入和预览不需要这些路径；原生生成需要。</p>${Object.entries(state.environment).map(([k,v])=>`<div class="field"><label>${esc({allegro:'Allegro 程序（allegro.exe，用于 PCB）',tclsh:'OrCAD Tcl 解释器（tclsh84.exe）',dll:'Capture 数据库组件（orDb_Dll_Tcl.dll）',bin:'Cadence 工具目录（bin）',src_lib:'符号源库（MiscLinear.olb）',src_part:'源库器件名称（例如 LM555）'}[k]||k)}</label><input data-env="${esc(k)}" value="${esc(v)}"></div>`).join('')}<div class="actions"><button onclick="closeDialog()">取消</button><button class="primary" id="env-save">保存设置</button></div>`);$('env-save').onclick=async()=>{let values={};$('dialog').querySelectorAll('[data-env]').forEach(e=>values[e.dataset.env]=e.value);if(await act({action:'environment',values}))closeDialog()}}
+function environmentDialog(){dialog(`<h2>OrCAD 本机环境</h2><p>首次使用时设置本机 Cadence 路径。导入和预览不需要这些路径；原生生成需要。</p>${Object.entries(state.environment).map(([k,v])=>`<div class="field"><label>${esc({allegro:'Allegro 程序（allegro.exe，用于 PCB）',tclsh:'OrCAD Tcl 解释器（tclsh84.exe）',dll:'Capture 数据库组件（orDb_Dll_Tcl.dll）',bin:'Cadence 工具目录（bin）',src_lib:'符号源库（MiscLinear.olb）',src_part:'源库器件名称（例如 LM555）'}[k]||k)}</label><input data-env="${esc(k)}" value="${esc(v)}"></div>`).join('')}<div class="actions"><button onclick="closeDialog();pdfAISettings()">AI PDF 设置</button><button onclick="closeDialog()">取消</button><button class="primary" id="env-save">保存设置</button></div>`);$('env-save').onclick=async()=>{let values={};$('dialog').querySelectorAll('[data-env]').forEach(e=>values[e.dataset.env]=e.value);if(await act({action:'environment',values}))closeDialog()}}
 function importPackageDialog(){
  const pending=state?.import_package;
  if(!pending)return;
@@ -237,21 +242,54 @@ function importPackageDialog(){
  });
  $('dismiss-package-pdf').onclick=async()=>{if(await act({action:'dismiss-import-package'}))closeDialog()};
 }
+function pdfAISettings(fromRecovery=false){
+ const settings=state.pdf_ai;
+ dialog(`<h2>AI PDF 设置</h2>
+ <p>使用 OpenAI API 账户及额度。输入的密钥只在本次服务运行期间有效，也可通过本机 OPENAI_API_KEY 设置。</p>
+ <div class="field"><label for="pdf-ai-model">模型 ID</label><input id="pdf-ai-model" value="${esc(settings.model)}"></div>
+ <div class="field"><label for="pdf-ai-key">OpenAI API 密钥</label><input id="pdf-ai-key" type="password" autocomplete="off" placeholder="${settings.configured?'已配置，留空沿用':'输入 API 密钥'}"></div>
+ <div id="pdf-ai-status" role="status"></div>
+ <div class="actions"><button onclick="closeDialog()">关闭</button><button id="pdf-ai-save">应用设置</button><button class="primary" id="pdf-ai-test">测试连接并应用</button></div>`);
+ const test=$('pdf-ai-test'),save=$('pdf-ai-save'),status=$('pdf-ai-status');
+ const apply=async testConnection=>{
+  const key=$('pdf-ai-key'),model=$('pdf-ai-model').value;
+  test.disabled=save.disabled=true;
+  status.textContent=testConnection?'正在验证模型访问权限…':'正在应用…';
+  const ok=await act({action:testConnection?'pdf-ai-test':'pdf-ai-config',model,key:key.value});
+  if(!status.isConnected)return;
+  test.disabled=save.disabled=false;
+  if(!ok){status.textContent='设置未应用，请查看错误提示。';return}
+  key.value='';
+  closeDialog();
+  if(fromRecovery)importRecoveryDialog();
+  toast(testConnection?'已连接 OpenAI 并验证模型访问权限':'AI PDF 设置已应用');
+ };
+ save.onclick=()=>apply(false);
+ test.onclick=()=>apply(true);
+}
 function importRecoveryDialog(){
  const recovery=state?.import_recovery;
  if(!recovery)return;
  dialog(`<h2>补充引脚表</h2>
- <p>${esc(recovery.name)}${recovery.package?'（'+esc(recovery.package)+'）':''} 没有识别到引脚表。选择同一封装的 CSV 后，规格书和 CSV 会一起成为器件资料。</p>
+ <p>${esc(recovery.name)}${recovery.package?'（'+esc(recovery.package)+'）':''} 需要补充引脚表。</p>
  <details><summary>CSV 格式</summary><pre>pin,name,type
 1,1,PASS
 2,2,PASS</pre><p>示例为两端无源器件。请按当前器件的实际脚号、名称和类型填写。</p></details>
+ ${state.pdf_ai.configured?'<p>点「发送给 OpenAI 识别」会发送此 PDF，并消耗 API 额度。识别完成后请对照来源页核对。</p>':''}
  <div class="actions">
  <button onclick="closeDialog()">稍后</button>
  <button id="dismiss-pin-pdf">忽略本次 PDF</button>
- <button class="primary" id="pick-pin-csv">选择引脚 CSV</button>
+ <button id="pick-pin-csv">选择引脚 CSV</button>
+ <button class="primary" id="recover-pin-ai">${state.pdf_ai.configured?'发送给 OpenAI 识别':'AI PDF 设置'}</button>
  </div>`);
  $('dismiss-pin-pdf').onclick=async()=>{if(await act({action:'dismiss-import-recovery'}))closeDialog()};
  $('pick-pin-csv').onclick=()=>pick('import',recovery.id);
+ $('recover-pin-ai').onclick=async()=>{
+  closeDialog();
+  if(!state.pdf_ai.configured){pdfAISettings(true);return}
+  importPending=true;
+  if(!await act({action:'import-pdf-ai',id:recovery.id,send_pdf:true}))importPending=false;
+ };
 }
 function pick(kind,pinPdfId){
  if(!state){toast('本地服务尚未连接，请先启动符号助手，再刷新页面');return}

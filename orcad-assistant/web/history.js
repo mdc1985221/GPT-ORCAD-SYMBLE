@@ -1,13 +1,39 @@
 /* Read-only discovery; historical files never acquire verified-library status. */
-let historyData=null,historyTerm='',historyCategory='',historyKind='',historySource='',historySelected=null,historyRequest=0,historyVersions='all';
+let historyData=null,historyTerm='',historyCategory='',historyKind='',historySource='',historySelected=null,historyRequest=0,historyVersions='preferred';
+function historyVersionKeys(items){
+ const byFootprint=new Map();
+ const keys=new Map();
+ for(const item of items){
+  if(item.package_only)continue;
+  const footprint=normalizeIdentity(item.footprint);
+  const key=libraryVersionKey(item);
+  if(!byFootprint.has(footprint))byFootprint.set(footprint,new Map());
+  byFootprint.get(footprint).set(key,item);
+  keys.set(item.id,key);
+ }
+ for(const item of items){
+  if(!item.package_only)continue;
+  const footprint=normalizeIdentity(item.footprint);
+  const owners=byFootprint.get(footprint);
+  // A package-only output has no MPN. Fold it only if the footprint embeds
+  // the MPN and the unfiltered index identifies exactly one owner.
+  const owner=owners?.size===1?owners.values().next().value:null;
+  const device=normalizeIdentity(owner?.device);
+  const sameDevice=device&&(footprint===device||footprint.startsWith(device+'_')||footprint.startsWith(device+'-'));
+  const samePins=!item.pins||item.pins===owner?.pins;
+  keys.set(item.id,sameDevice&&samePins?libraryVersionKey(owner):item.id);
+ }
+ return keys;
+}
 const verifiedLibraryPage=libraryPage;
 libraryPage=async function(){document.body.dataset.catalog='library';await verifiedLibraryPage();document.querySelector('.catalog-bar .spacer')?.insertAdjacentHTML('afterend','<button onclick="historyPage()">历史封装检索</button>')};
 async function historyPage(refresh=false){++libraryFetch;++libraryListFetch;
  document.body.dataset.catalog='history';document.body.classList.add('library-mode');location.hash='history';$('nav-library').classList.add('active');$('nav-editor').classList.remove('active');
- $('catalog').innerHTML=`<div class="catalog-bar"><h1>历史封装检索</h1><p>查找以前生成的器件 · 保留原文件 · 不自动入库</p><span class="spacer"></span><button onclick="libraryPage()">已入库器件</button><button onclick="historyPage(true)">刷新历史索引</button><button onclick="editorPage()">返回编辑</button></div><div class="catalog-toolbar"><span>检索范围：当前工作区、旧 EXE 输出、历史验证样例</span><span class="catalog-muted">G盘公司原库不在自动扫描范围内。</span></div><div class="catalog-grid"><aside class="catalog-categories" id="history-categories"></aside><section class="catalog-items"><input class="catalog-search" id="history-search" placeholder="型号 / 封装 / 分类 / PIN数，多词检索" value="${esc(historyTerm)}"><div class="history-filters"><select id="history-versions" aria-label="显示版本"><option value="latest">每个器件最新版本</option><option value="all">全部历史版本</option></select><select id="history-kind" aria-label="文件类型"><option value="">全部文件</option><option value="symbol">有原理符号</option><option value="pcb">有PCB封装</option><option value="3d">有3D文件</option></select><select id="history-source" aria-label="记录来源"><option value="">全部来源</option></select><button id="history-clear" class="quiet">清空筛选</button></div><div class="catalog-muted" id="history-count">正在检索历史文件…</div><div id="history-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择历史器件，查看预览及原文件路径。</div></section></div>`;
+ $('catalog').innerHTML=`<div class="catalog-bar"><h1>历史封装检索</h1><p>查找以前生成的器件 · 保留原文件 · 不自动入库</p><span class="spacer"></span><button onclick="libraryPage()">已入库器件</button><button onclick="historyPage(true)">刷新历史索引</button><button onclick="editorPage()">返回编辑</button></div><div class="catalog-toolbar"><span>检索范围：当前工作区、旧 EXE 输出、历史验证样例</span><span class="catalog-muted">G盘公司原库不在自动扫描范围内。</span></div><div class="catalog-grid"><aside class="catalog-categories" id="history-categories"></aside><section class="catalog-items"><input class="catalog-search" id="history-search" placeholder="型号 / 封装 / 分类 / PIN数，多词检索" value="${esc(historyTerm)}"><div class="history-filters"><select id="history-versions" aria-label="显示版本"><option value="preferred">优先完整版本（去重）</option><option value="all">全部历史版本</option></select><select id="history-kind" aria-label="文件类型"><option value="">全部文件</option><option value="symbol">有原理符号</option><option value="pcb">有PCB封装</option><option value="3d">有3D文件</option></select><select id="history-source" aria-label="记录来源"><option value="">全部来源</option></select><button id="history-clear" class="quiet">清空筛选</button></div><div class="catalog-muted" id="history-count">正在检索历史文件…</div><div id="history-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择历史器件，查看预览及原文件路径。</div></section></div>`;
  const request=++historyRequest;
  try{
-  historyData=await api('/api/library/history'+(refresh?'?refresh=1':''));if(request!==historyRequest||!$('history-list'))return;
+  const data=await api('/api/library/history'+(refresh?'?refresh=1':''));if(request!==historyRequest||!$('history-list'))return;
+  historyData={...data,versionKeys:historyVersionKeys(data.items)};
   $('history-source').innerHTML='<option value="">全部来源</option>'+[...new Set(historyData.items.map(i=>i.source))].map(s=>`<option>${esc(s)}</option>`).join('');
   $('history-versions').value=historyVersions;$('history-kind').value=historyKind;$('history-source').value=historySource;
   $('history-search').oninput=e=>{historyTerm=e.target.value;renderHistoryList()};
@@ -20,12 +46,21 @@ async function historyPage(refresh=false){++libraryFetch;++libraryListFetch;
 }
 function renderHistoryList(){
  if(!historyData||!$('history-list'))return;
- $('history-categories').innerHTML=[{id:'',label:'全部分类'},...historyData.categories.filter(c=>historyData.items.some(i=>i.category===c.id)||c.id===historyCategory)].map(c=>`<button data-category="${c.id}" class="${historyCategory===c.id?'selected':''}">${esc(c.label)}<small>${historyData.items.filter(i=>!c.id||i.category===c.id).length}</small></button>`).join('');
- $('history-categories').querySelectorAll('button').forEach(b=>b.onclick=()=>{historyCategory=b.dataset.category;renderHistoryList()});
  const terms=historyTerm.trim().toLowerCase().split(/\s+/).filter(Boolean);
- const matches=historyData.items.filter(i=>{const text=`${i.device} ${i.footprint} ${i.category_label} ${i.pins} PIN ${i.source} ${i.source_path}`.toLowerCase();return (!historyCategory||i.category===historyCategory)&&(!historySource||i.source===historySource)&&(!historyKind||(historyKind==='3d'?i.model3d_status!=='pending':historyKind==='symbol'?i.symbol:i.pcb))&&terms.every(t=>text.includes(t))});
- const seen=new Set(),items=matches.filter(i=>{const key=(i.device+'|'+i.footprint).toLowerCase();if(historyVersions==='all')return true;if(seen.has(key))return false;seen.add(key);return true});
- $('history-count').textContent=historyVersions==='all'?`找到 ${items.length} 个版本 · 共 ${historyData.items.length} 条记录`:`显示 ${items.length} 个器件 · 匹配 ${matches.length} 个版本`;
+ const keyFor=item=>historyData.versionKeys.get(item.id);
+ const matches=historyData.items.filter(i=>{
+  const text=`${i.device} ${i.footprint} ${i.category_label} ${i.pins} PIN ${i.source} ${i.source_path}`.toLowerCase();
+  const hasFile=!historyKind||(historyKind==='3d'?i.model3d_status!=='pending':historyKind==='symbol'?i.symbol:i.pcb);
+  return (!historySource||i.source===historySource)&&hasFile&&terms.every(t=>text.includes(t));
+ });
+ const preferred=historyVersions==='all'?matches:preferredLibraryItems(matches,keyFor);
+ const items=preferred.filter(i=>!historyCategory||i.category===historyCategory);
+ const matchedKeys=new Set(items.map(keyFor));
+ const folded=historyVersions==='all'?0:matches.filter(i=>matchedKeys.has(keyFor(i))).length-items.length;
+ const categories=historyData.categories.filter(c=>preferred.some(i=>i.category===c.id)||c.id===historyCategory);
+ $('history-categories').innerHTML=[{id:'',label:'全部分类'},...categories].map(c=>`<button data-category="${c.id}" class="${historyCategory===c.id?'selected':''}">${esc(c.label)}<small>${preferred.filter(i=>!c.id||i.category===c.id).length}</small></button>`).join('');
+ $('history-categories').querySelectorAll('button').forEach(b=>b.onclick=()=>{historyCategory=b.dataset.category;renderHistoryList()});
+ $('history-count').textContent=historyVersions==='all'?`找到 ${items.length} 个版本 · 共 ${historyData.items.length} 条记录`:`显示 ${items.length} 个器件 · 折叠 ${folded} 个旧版或不完整版本`;
  if(!historySelected)$('library-detail').innerHTML='<div class="catalog-empty">'+(items.length?'点击器件查看预览，或按 Enter 打开第一项。':'没有匹配结果，试试清空筛选。')+'</div>';
  const visible=items.some(i=>i.id===historySelected);if(!visible&&historySelected){++libraryFetch;historySelected=null;libraryDetail=null;$('library-preview')?._disposeModel?.();$('library-detail').innerHTML='<div class="catalog-empty">'+(items.length?'点击器件查看预览，或按 Enter 打开第一项。':'没有匹配结果，试试清空筛选。')+'</div>'}
  $('history-list').innerHTML=items.map(i=>`<article class="catalog-card ${historySelected===i.id?'selected':''}" data-history-id="${i.id}"><h3>${esc(i.device)}</h3><p>${esc(i.footprint)} · ${i.pins||'—'} PIN</p><div class="catalog-tags">${i.datasheets?.some(d=>d.available)?'<span class="catalog-tag">规格书 ✓</span>':'<span class="catalog-tag pending">待补规格书</span>'}${i.symbol?'<span class="catalog-tag">OLB 文件</span>':''}${i.pcb?'<span class="catalog-tag">PCB 文件</span>':''}${i.model3d_status!=='pending'?'<span class="catalog-tag">3D 文件</span>':''}<span class="catalog-tag pending">历史待复核</span></div><div class="catalog-muted">${esc(i.category_label)} · ${esc(i.source)} · ${new Date(i.created).toLocaleDateString()} · ${i.id.slice(0,6)}</div></article>`).join('')||'<div class="catalog-empty">没有匹配的历史封装，请更换关键词或筛选条件。</div>';

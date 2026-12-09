@@ -120,6 +120,39 @@ def tps548d22(path):
 
 
 def profile(path, digest, package):
+    if digest == '22d204da3174d3ebe8bc299e7993c140903591e67e633723d2baf931c14948c5':
+        names = 'SCL CS7 CS2 VCC CS6 SDA GND GND GND CS0 INTN CS5 CS4 CS3 CS1'.split()
+        kinds = {'SCL': 'IN', 'VCC': 'PWR', 'GND': 'GND', 'INTN': 'OUT'}
+        records = [(f'{row}{col}', name, kinds.get(name, 'IO'), 3)
+                   for (row, col), name in zip(((row, col) for row in 'ABC' for col in range(1, 6)),
+                                               names, strict=True)]
+        spec = dict(name='AW93208CSR_WLCSP15', descr='AW93208CSR V1.1 WLCSP15',
+                    package_family='bga',
+                    body=[1.75, 1.19], pitch=[.35, .35], rows='ABC', cols=5, missing=[],
+                    edge=dict(left_to_col1=.175, right_to_colN=.175,
+                              top_to_rowA=.245, bottom_to_rowN=.245),
+                    centers=dict(BGA=[0, 0], OPT=[0, 0]), ball_dia=.21, ball_height=.16,
+                    pad_dia=.18, mask_margin=.05, paste_dia=.18,
+                    height_nominal=.57, height_max=.608, courtyard_excess=.25, kicad_version=6)
+        sources = [
+            dict(page=3, field='引脚与方向', text='PIN DEFINITION 与顶视图，A1 左上'),
+            dict(page=25, field='机械尺寸', text='1.750 × 1.190 mm，球径 0.210 mm，最大高度 0.608 mm'),
+            dict(page=26, field='焊盘', text='15 个 Ø0.180 mm 圆焊盘，双向节距 0.350 mm'),
+        ]
+        reviewed = result(path, 'AW93208CSR', spec['name'], records, sources, spec=spec,
+                          notes=['采用 NSMD，阻焊每边外扩取图示上限 0.05 mm，锡膏等铜为工艺预设。'])
+        # Figure 25 shows the host on the left and the electrodes on the right.
+        # Its single GND net is represented by all three physical ground balls.
+        by_id = {pin['id']: pin for pin in reviewed['pins']}
+        groups = [
+            ('LEFT', '电源与地', ('A4', 'B2', 'B3', 'B4')),
+            ('LEFT', '主机接口', ('A1', 'B1', 'C1')),
+            ('RIGHT', '触摸通道', ('B5', 'C5', 'A3', 'C4', 'C3', 'C2', 'A5', 'A2')),
+        ]
+        reviewed['pins'] = [dict(by_id[pid], side=side, group=group)
+                            for side, group, ids in groups for pid in ids]
+        sources.append(dict(page=22, field='符号布局', text='Figure 25，主机接口在左，CS0–CS7 在右'))
+        return reviewed
     if digest == STM32_SHA256:
         return stm32_lqfp48(path, package)
     if digest == TPS548D22_SHA256:

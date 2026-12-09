@@ -1,5 +1,20 @@
 /* Local STEP generation; the canvas displays the tessellated saved model. */
 document.getElementById('canvas-tab').insertAdjacentHTML('afterend','<button class="tab" id="model3d-editor" onclick="model3dDialog()">3D 模型</button>');
+function jointStepSetting(options){
+ return `<label class="pcb-check"><input id="model-enabled" type="checkbox" ${options.enabled===false?'':'checked'}> 联合生成时输出 STEP</label>`;
+}
+function bindSaveModelSettings(values){
+ if(!$('model-config'))return;
+ $('model-config').onclick=async()=>{
+  try{
+   const options=values();
+   if(await act({action:'model3d-config',options})){
+    closeDialog();
+    toast(options.enabled?'已保存 3D 参数':'联合生成已关闭 STEP');
+   }
+  }catch(e){toast(e.message)}
+ };
+}
 async function model3dDialog(itemId=null){
  if(state.job.busy){toast('请等待当前任务完成');return}
  if(!itemId&&$('pcb').dataset.dirty==='true'){toast('请先保存 PCB 尺寸，再生成 3D');pcbTab();return}
@@ -13,13 +28,19 @@ async function model3dDialog(itemId=null){
   polygonModelDialog(s,itemId);return
  }
  const options=detail?(detail.model3d?.plan||{}):(state.project.model3d||{});
- dialog(`<h2>CSP / BGA 简化 3D 模型</h2><p>本体 ${s.body.join(' × ')} mm · 球径 ${s.ball_dia} mm。XY 与 PCB 一致，Z=0 为板面接触点，向上为正。</p><div class="pcb-fields"><div class="field"><label>总高度，包含焊球（mm）</label><input id="model-total" type="number" step="any" value="${esc(options.total_height??s.height_nominal??s.height_max??'')}"></div><div class="field"><label>焊球突出高度（mm）</label><input id="model-ball" type="number" step="any" value="${esc(options.ball_height??s.ball_height??s.ball_dia)}"></div></div><p class="pcb-warning">${s.sensor_array?`将生成感光区域 ${s.sensor_array.join(" × ")} mm、芯片表面、${s.glass_thickness??.4} mm 玻璃及全部焊球。玻璃透明显示；${s.top_to_wafer!=null?`感光面按规格书 C3=${s.top_to_wafer} mm 定位。`:"感光面深度采用外观近似。"}内部支撑结构为简化示意。`:`焊球高度优先取规格书，缺失时暂用球径。生成矩形本体和球冠，不包含玻璃盖板、镜头、倒角及内部结构。`}</p><label class="pcb-check"><input id="model-confirm" type="checkbox"> 我已核对方向及高度，接受此简化模型用于装配参考。</label>${itemId?'':'<label class="pcb-check"><input id="model-enabled" type="checkbox" checked> 后续“符号 + PCB”联合生成时同时生成 STEP</label>'}<div class="actions"><button onclick="closeDialog()">取消</button>${!itemId?'<button id="model-config">仅保存联合生成设置</button>':''}<button class="primary" id="model-generate" ${state.model3d_available?'':'disabled'}>生成并验证 STEP</button></div>${state.model3d_available?'':'<p class="pcb-warning">3D 引擎尚未安装，请按 README 安装可选依赖；OLB 和 PCB 功能不受影响。</p>'}${!itemId&&state.project.model3d_generated?'<button id="model-existing">预览 / 下载已生成模型</button>':''}`);
- if(s.mechanical_dimensions){const rows=Object.values(s.mechanical_dimensions).filter(d=>['C','C1','C2','C3','C4','D','GLASS','a','b'].includes(d.symbol));$('model-total').closest('.pcb-fields').insertAdjacentHTML('afterend',`<details open><summary>规格书机械尺寸 · mm</summary><table><thead><tr><th>尺寸</th><th>最小</th><th>典型</th><th>最大</th><th>来源</th></tr></thead><tbody>${rows.map(d=>`<tr><td>${esc(d.label)} (${esc(d.symbol)})</td><td>${esc(d.min??'—')}</td><td>${esc(d.typ)}</td><td>${esc(d.max??'—')}</td><td>p${esc(d.page)}</td></tr>`).join('')}</tbody></table><p>按典型值建模；最大高度用于装配边界。修改总高或球高属于用户覆盖值。</p></details>`)}
- const values=()=>{if(!$('model-confirm').checked)throw Error('请先勾选高度和简化结构确认');return {enabled:itemId?true:$('model-enabled').checked,confirmed:true,total_height:Number($('model-total').value),ball_height:Number($('model-ball').value),dimension_source:'用户确认的总高（含球）和球高；本体与球位复用 PCB 机械参数'}};
+ dialog(`<h2>CSP / BGA 简化 3D 模型</h2><p>本体 ${s.body.join(' × ')} mm · 球径 ${s.ball_dia} mm。XY 与 PCB 一致，Z=0 为板面接触点，向上为正。</p><div class="pcb-fields"><div class="field"><label>总高度，包含焊球（mm）</label><input id="model-total" type="number" step="any" value="${esc(options.total_height??s.height_nominal??s.height_max??'')}"></div><div class="field"><label>焊球突出高度（mm）</label><input id="model-ball" type="number" step="any" value="${esc(options.ball_height??s.ball_height??s.ball_dia)}"></div></div><p class="pcb-warning">${s.sensor_array?`将生成感光区域 ${s.sensor_array.join(" × ")} mm、芯片表面、${s.glass_thickness??.4} mm 玻璃及全部焊球。玻璃透明显示；${s.top_to_wafer!=null?`感光面按规格书 C3=${s.top_to_wafer} mm 定位。`:"感光面深度采用外观近似。"}内部支撑结构为简化示意。`:`焊球高度优先取规格书，缺失时暂用球径。生成矩形本体和球冠，不包含玻璃盖板、镜头、倒角及内部结构。`}</p><p class="pcb-note">${options.review_method==='automatic'?'已按规格书自动核对，可直接联合生成。':'可核对和修改此版 3D 尺寸。'}</p>${itemId?'':jointStepSetting(options)}<div class="actions"><button onclick="closeDialog()">取消</button>${!itemId?'<button id="model-config">保存 3D 设置</button>':''}<button class="primary" id="model-generate" ${state.model3d_available?'':'disabled'}>生成并验证 STEP</button></div>${state.model3d_available?'':'<p class="pcb-warning">3D 引擎尚未安装，请按 README 安装可选依赖；OLB 和 PCB 功能不受影响。</p>'}${!itemId&&state.project.model3d_generated?'<button id="model-existing">预览 / 下载已生成模型</button>':''}`);
+ if(s.mechanical_dimensions){const rows=['C','C1','C2','C3','C4','D','GLASS','a','b'].flatMap(symbol=>{const d=s.mechanical_dimensions[symbol];return d?[{...d,symbol}]:[]});$('model-total').closest('.pcb-fields').insertAdjacentHTML('afterend',`<details open><summary>规格书机械尺寸 · mm</summary><table><thead><tr><th>尺寸</th><th>最小</th><th>典型</th><th>最大</th><th>来源</th></tr></thead><tbody>${rows.map(d=>`<tr><td>${d.label?esc(d.label)+' ':''}(${esc(d.symbol)})</td><td>${esc(d.min??'—')}</td><td>${esc(d.typ??d.nominal??'—')}</td><td>${esc(d.max??'—')}</td><td>p${esc(d.page)}</td></tr>`).join('')}</tbody></table><p>按典型值建模；最大高度用于装配边界。修改总高或球高属于用户覆盖值。</p></details>`)}
+ const values=(forBuild=false)=>{
+  const total_height=$('model-total').valueAsNumber,ball_height=$('model-ball').valueAsNumber;
+  const unchanged=total_height===options.total_height&&ball_height===options.ball_height;
+  return {enabled:itemId||forBuild?true:$('model-enabled').checked,confirmed:true,total_height,ball_height,
+          review_method:unchanged&&options.review_method==='automatic'?'automatic':'manual',
+          dimension_source:unchanged&&options.dimension_source?options.dimension_source:'用户或当前模板选定的总高和球高'};
+ };
  if($('model-existing'))$('model-existing').onclick=()=>showCurrentModel();
- if($('model-config'))$('model-config').onclick=async()=>{try{if(await act({action:'model3d-config',options:values()})){closeDialog();toast('已保存，后续联合生成将包含 STEP')}}catch(e){toast(e.message)}};
+ bindSaveModelSettings(values);
  $('model-generate').onclick=async()=>{try{
-  const options=values();if(!await act({action:'model3d-build',id:itemId,options}))return;closeDialog();
+  const options=values(true);if(!await act({action:'model3d-build',id:itemId,options}))return;closeDialog();
   while(state.job.busy){await new Promise(r=>setTimeout(r,600));state=await api('/api/state')}
   if(state.job.error){toast(state.job.error);return}
   if(itemId){librarySelected=state.model3d_item;libraryPreview='3d';await loadLibrary();toast('3D 已保存为新版本，原版本保留')}
@@ -165,6 +186,13 @@ function polygonModelDialog(s,itemId){
 }
 
 function standardModelDialog(s,itemId){
- dialog(`<h2>贴片器件 3D</h2><p>${esc(s.label)} · 本体 ${s.body.join(' × ')} mm · ${s.height_selection==='maximum_envelope'?'按最大高度包络建模，不代表具体料号典型高度':'机械尺寸按已核对资料取值'}</p><p>${esc(s.standard_recipe.notes)}</p><div class="field"><label>总高度 · mm（不超过 ${s.height_max}）</label><input id="standard-model-height" type="number" step=".01" value="${s.height_nominal}"></div><label><input type="checkbox" id="standard-model-confirm"> 已核对规格书版本和标注的外观近似</label><div class="actions"><button onclick="closeDialog()">取消</button><button id="standard-model-build" class="primary">生成并验证 STEP</button></div>`);
- $('standard-model-build').onclick=async()=>{if(!$('standard-model-confirm').checked){toast('请先确认高度和外观说明');return}const options={confirmed:true,enabled:true,total_height:Number($('standard-model-height').value)};if(!await act({action:'model3d-build',id:itemId,options}))return;closeDialog();while(state.job.busy){await new Promise(r=>setTimeout(r,600));state=await api('/api/state')}if(state.job.error){toast(state.job.error);return}if(itemId){librarySelected=state.model3d_item;libraryPreview='3d';await loadLibrary()}else await showCurrentModel()};
+ const current=itemId?(libraryDetail?.model3d?.plan||{}):(state.project.model3d||{});
+ dialog(`<h2>贴片器件 3D</h2><p>${esc(s.label)} · 本体 ${s.body.join(' × ')} mm · ${s.height_selection==='maximum_envelope'?'按最大高度包络建模':'机械尺寸按已核对资料取值'}</p><p>${esc(s.standard_recipe.notes)}</p><div class="field"><label>总高度 · mm（不超过 ${s.height_max}）</label><input id="standard-model-height" type="number" step="any" value="${esc(current.total_height??s.height_nominal)}"></div>${itemId?'':jointStepSetting(current)}<div class="actions"><button onclick="closeDialog()">取消</button>${itemId?'':'<button id="model-config">保存 3D 设置</button>'}<button id="standard-model-build" class="primary">生成并验证 STEP</button></div>`);
+ const values=(forBuild=false)=>{
+  const total_height=$('standard-model-height').valueAsNumber;
+  return {confirmed:true,enabled:!!itemId||forBuild||$('model-enabled').checked,total_height,
+          review_method:total_height===current.total_height&&current.review_method==='automatic'?'automatic':'manual'};
+ };
+ bindSaveModelSettings(values);
+ $('standard-model-build').onclick=async()=>{if(!await act({action:'model3d-build',id:itemId,options:values(true)}))return;closeDialog();while(state.job.busy){await new Promise(r=>setTimeout(r,600));state=await api('/api/state')}if(state.job.error){toast(state.job.error);return}if(itemId){librarySelected=state.model3d_item;libraryPreview='3d';await loadLibrary()}else await showCurrentModel()};
 }

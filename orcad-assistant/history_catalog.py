@@ -74,15 +74,29 @@ class HistoryCatalog:
             files.append(('3d/'+step.name,step))
         files=[(relative,p) for relative,p in files if self._safe(p,root)]
         if not files:return None
-        name=project.get('device') or (spec or {}).get('name') or legacy.get('name') or (steps[0].stem if steps else root.name)
-        inferred='connector-dip' if (spec or {}).get('kind')=='pth_connector' else 'connector' if (spec or {}).get('family')=='connector' else 'resistor' if name.startswith('R0402') else library.suggest_category(dict(project,device=name))
-        category=project.get('library_category') or inferred
+        device=symbol_project.get('device') or project.get('device') or (spec or {}).get('device')
+        name=device or (spec or {}).get('name') or legacy.get('name') or (steps[0].stem if steps else root.name)
+        footprint=symbol_project.get('footprint') or project.get('footprint') or (spec or {}).get('name') or name
+        inferred='connector-dip' if (spec or {}).get('kind')=='pth_connector' else 'connector' if (spec or {}).get('family')=='connector' else 'resistor' if name.startswith('R0402') else library.suggest_category(dict(symbol_project,device=name,pcb={'spec':spec}))
+        category=symbol_project.get('library_category') or project.get('library_category') or inferred
         if category not in {c['id'] for c in library.CATEGORIES}:category='other'
         ident=hashlib.sha256(str(root).encode()).hexdigest()[:24]
         paths={key:next((str(p.parent) for _,p in files if p.suffix.lower() in suffixes),None) for key,suffixes in [('capture',('.olb',)),('psmpath',('.psm',)),('padpath',('.pad',)),('model3d',('.step',))]}
         if not spec and legacy.get('centers') and legacy.get('pad_size'):
             spec=dict(kind='legacy_rectangles',body=legacy['body_nominal'],centers_xy=legacy['centers'],pad_size=legacy['pad_size'])
-        return dict(id=ident,history=True,device=name,footprint=project.get('footprint') or (spec or {}).get('name',name),pins=len(symbol_project.get('pins',[])) or len((spec or {}).get('positions',[])),parts=len(project.get('parts',{})) or 1,category=category,category_label=next(c['label'] for c in library.CATEGORIES if c['id']==category),pcb=any(p.suffix.lower()=='.psm' for _,p in files),symbol=bool(olb),model3d_status='generated' if steps and model else 'file_only' if steps else 'pending',status='HISTORY_REVIEW_REQUIRED',source=label,source_path=str(root),created=datetime.fromtimestamp(max(p.stat().st_mtime for _,p in files),timezone.utc).isoformat(),paths=paths,files=[dict(path=rel,bytes=p.stat().st_size) for rel,p in files],_files={rel:str(p) for rel,p in files},_project=symbol_project,_spec=spec,_mesh=str(model/'mesh.json') if model else None)
+        return dict(id=ident,history=True,device=name,footprint=footprint,
+                    manufacturer=symbol_project.get('manufacturer') or project.get('manufacturer',''),
+                    package_only=not device and not olb,build_passed=legacy.get('status')=='PASS',
+                    pins=len(symbol_project.get('pins',[])) or len((spec or {}).get('positions',[])),
+                    parts=len(symbol_project.get('parts',{})) or 1,category=category,
+                    category_label=next(c['label'] for c in library.CATEGORIES if c['id']==category),
+                    pcb=bool(paths['psmpath'] and paths['padpath']),symbol=bool(olb),
+                    model3d_status='generated' if steps and model else 'file_only' if steps else 'pending',
+                    status='HISTORY_REVIEW_REQUIRED',source=label,source_path=str(root),
+                    created=datetime.fromtimestamp(max(p.stat().st_mtime for _,p in files),timezone.utc).isoformat(),
+                    paths=paths,files=[dict(path=rel,bytes=p.stat().st_size) for rel,p in files],
+                    _files={rel:str(p) for rel,p in files},_project=symbol_project,_spec=spec,
+                    _mesh=str(model/'mesh.json') if model else None)
 
     def list(self,refresh=False):
         if self.records is None or refresh:self.scan()

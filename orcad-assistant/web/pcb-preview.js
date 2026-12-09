@@ -4,7 +4,7 @@ let pcbPan = {x:0,y:0};
 
 function drawPCB() {
   const target=$('pcb-preview'), s=state?.project.pcb?.spec, pads=state?.pcb_preview, style=state?.pcb_presentation;
-  if(s?.kind==='polygon_smd'){drawPolygonPCB();return;}
+  if(s?.kind==='polygon_smd'||s?.kind==='pth_connector'){drawPolygonPCB();return;}
   if(!target)return;
   if($('pcb').style.display==='block')$('zoom').textContent=Math.round(pcbZoom*100)+'%';
   if(!s||!pads?.length||!style){target.innerHTML='<div class="pcb-placeholder">补齐尺寸后，自动显示 PCB 焊盘布局</div>';return;}
@@ -76,14 +76,20 @@ function renderThroughHolePCB(){
  drawPolygonPCB();bindPCBPreview();
 }
 
+function pcbReviewStatus(pcb){
+ if(pcb.review_method==='automatic')return '已自动核对规格书版本、脚号及尺寸。工艺预设见下方尺寸说明。';
+ if(pcb.confirmed)return '此版本已确认，可联合生成。';
+ return '请核对方向、尺寸和工艺值，再确认此版参数。';
+}
+
 function renderPolygonPCB(){
  const pcb=state.project.pcb,s=pcb.spec;
  if(s.family==='connector'){renderConnectorPCB();return}
  const label=s.package_label || (s.family==='standard_smd'?'贴片封装':'异形焊盘封装');
  const smdPins=s.pads.filter(pad=>pad.mask_type==='SMD').map(pad=>pad.id);
  const maskNote=smdPins.length ? 'SMD 焊盘：'+smdPins.join('、')+'。' : '阻焊开口按各焊盘的已保存轮廓显示。';
- $('pcb').innerHTML=`<p class="pcb-note">${esc(label)} · ${esc(s.name)} · 顶视 / mm · 铜、阻焊和锡膏独立轮廓</p><div class="pcb-grid"><div><div class="pcb-metrics"><div><small>本体尺寸</small>${s.body.join(' × ')} mm</div><div><small>引脚 / 最大高度</small>${s.pads.length} / ${s.height_max} mm</div></div><p>${esc(maskNote)}蓝=铜，绿=阻焊，橙=锡膏；切换图层核对不同轮廓。</p><p>此封装使用已核对的尺寸模板。</p><label class="pcb-check"><input id="polygon-confirm" type="checkbox" ${pcb.confirmed?'checked':''}> 我已核对方向、独立焊盘轮廓及参考工艺。</label><div class="actions"><button class="primary" id="polygon-save">确认并保存</button></div><details><summary>规格书来源与采用边界</summary>${pcbEvidenceMarkup(s.evidence)}<div class="source">${(pcb.sources||[]).map(x=>`p${x.page} · ${esc(x.field)}: ${esc(x.text)}`).join('<br>')}</div></details></div><div><div class="pcb-layers">${Object.entries({copper:'铜',mask:'阻焊开口',paste:'锡膏'}).map(([k,v])=>`<label><input type="checkbox" checked onchange="polygonLayers.${k}=this.checked;drawPolygonPCB()">${v}</label>`).join('')}</div><div id="pcb-preview" class="pcb-preview"></div><p class="pcb-note">滚轮缩放 / 右键平移 · 异形焊盘依赖 SSM 轮廓文件，下载时须同时保留 PAD / PSM / SSM。</p>${(pcb.notes||[]).map(n=>`<p class="pcb-note">${esc(n)}</p>`).join('')}</div></div>`;
- $('polygon-save').onclick=async()=>{if(!$('polygon-confirm').checked){toast('请先核对并勾选确认');return}await act({action:'pcb',spec:s,confirmed:true})};
+ $('pcb').innerHTML=`<p class="pcb-note">${esc(label)} · ${esc(s.name)} · 顶视 / mm · 铜、阻焊和锡膏独立轮廓</p><div class="pcb-grid"><div><div class="pcb-metrics"><div><small>本体尺寸</small>${s.body.join(' × ')} mm</div><div><small>引脚 / 最大高度</small>${s.pads.length} / ${s.height_max} mm</div></div><p>${esc(maskNote)}蓝=铜，绿=阻焊，橙=锡膏；切换图层核对不同轮廓。</p><p class="pcb-note">${esc(pcbReviewStatus(pcb))}</p><div class="actions"><button class="primary" id="polygon-save">确认此版参数</button></div><details><summary>规格书来源与采用边界</summary>${pcbEvidenceMarkup(s.evidence)}<div class="source">${(pcb.sources||[]).map(x=>`p${x.page} · ${esc(x.field)}: ${esc(x.text)}`).join('<br>')}</div></details></div><div><div class="pcb-layers">${Object.entries({copper:'铜',mask:'阻焊开口',paste:'锡膏'}).map(([k,v])=>`<label><input type="checkbox" checked onchange="polygonLayers.${k}=this.checked;drawPolygonPCB()">${v}</label>`).join('')}</div><div id="pcb-preview" class="pcb-preview"></div><p class="pcb-note">滚轮缩放 / 右键平移 · 异形焊盘依赖 SSM 轮廓文件，下载时须同时保留 PAD / PSM / SSM。</p>${(pcb.notes||[]).map(n=>`<p class="pcb-note">${esc(n)}</p>`).join('')}</div></div>`;
+ $('polygon-save').onclick=async()=>{await act({action:'pcb',spec:s,confirmed:true})};
  drawPolygonPCB();bindPCBPreview();
 }
 const polygonLayers={copper:true,mask:true,paste:true};

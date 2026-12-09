@@ -389,11 +389,11 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
 
 
 def high_speed(name):
-    return bool(re.fullmatch(r'(?:M\d+(?:C|D\d+)[PN]|MD(?:[PN]\d*|\d+[PN])|MC[PN]|MIPI\w*|D[0-9]+[PN]|CLK[PN]|CK[PN])', name.upper()))
+    return bool(re.fullmatch(r'(?:M\d+(?:C|D\d+)[PN]|MD(?:[PN]\d*|\d+[PN])|MC[PN]|MIPI\w*|D[0-9]+[PN]|CLK[PN]|CK[PN])', name.upper().removesuffix('/NC')))
 
 
 def signal_order(pin):
-    name = pin['name'].upper()
+    name = pin['name'].upper().removesuffix('/NC')
     port = re.fullmatch(r'M(\d+)(C|D(\d+))([PN])', name)
     if port:
         return (-1, int(port[1]), -1 if port[2] == 'C' else int(port[3]), 0 if port[4] == 'N' else 1)
@@ -518,6 +518,8 @@ def issues(project):
             add('confidence:' + pid + ':' + pin['name'], f'{pid}：来自文本行推断，请核对原文', pid)
     for reference in project.get('references', []):
         add('reference:' + reference['id'], f'截图布局：匹配 {reference["matched"]} 脚，未匹配 {reference["unmatched"]} 脚；请检查预览后确认')
+    if project.get('ai_extraction'):
+        add('ai-extraction:' + project['ai_extraction'], 'AI 补录的引脚请逐项对照原规格书页码、名称和电气类型')
     expected = project.get('expected_count')
     if expected and expected != len(project['pins']):
         add(f'count:{expected}:{len(project["pins"])}', f'预期 {expected} 脚，当前 {len(project["pins"])} 脚，请核对空白球位 / EP', blocking=True)

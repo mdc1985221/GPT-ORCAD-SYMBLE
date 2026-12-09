@@ -135,7 +135,9 @@ def gen_kicad(cfg, geo, out_dir):
     col_x = [kx(v) for v in g["col_x"]]
     row_y = [ky(v) for v in g["row_y"]]
     pads = [(nm, kx(x), ky(y)) for nm, x, y in g["pads"]]
-    centers = {k: (kx(x), ky(y)) for k, (x, y) in c["centers"].items()}
+    plain_bga = c.get('package_family') == 'bga'
+    centers = {k: (kx(x), ky(y)) for k, (x, y) in c["centers"].items()
+               if not plain_bga or k == 'BGA'}
 
     L = []
     w = lambda s="": L.append(s)
@@ -150,9 +152,13 @@ def gen_kicad(cfg, geo, out_dir):
     w(f'\t(fp_text reference REF** (at 0 {f3(-ref_y)}) (layer {"F.SilkS"}) (effects (font (size 0.8 0.8) (thickness 0.12))))')
     w(f'\t(fp_text value {c["name"]} (at 0 {f3(ref_y)}) (layer {"F.Fab"}) (effects (font (size 0.8 0.8) (thickness 0.12))))')
     # pin1 标记：丝印圆点 + 丝印三角(指向A1) + Fab 三角
-    w('\t' + circle(col_x[0] - 0.45, row_y[0] - 0.45, col_x[0] - 0.30, row_y[0] - 0.45, "F.SilkS", 0.12))
-    w('\t' + poly([(col_x[0] - 0.35, row_y[0] - 0.16), (col_x[0] - 0.35, row_y[0] + 0.16), (col_x[0] - 0.65, row_y[0])], "F.SilkS", 0.10))
-    w('\t' + poly([(col_x[0] - 0.60, row_y[0] + 0.16), (col_x[0] - 0.30, row_y[0] + 0.16), (col_x[0] - 0.60, row_y[0] + 0.46)], "F.Fab", 0.05))
+    if plain_bga:
+        w('\t' + circle(-hx - .11, row_y[0], -hx - .07, row_y[0], "F.SilkS", .05))
+    else:
+        w('\t' + circle(col_x[0] - 0.45, row_y[0] - 0.45, col_x[0] - 0.30, row_y[0] - 0.45, "F.SilkS", 0.12))
+    if not plain_bga:
+        w('\t' + poly([(col_x[0] - 0.35, row_y[0] - 0.16), (col_x[0] - 0.35, row_y[0] + 0.16), (col_x[0] - 0.65, row_y[0])], "F.SilkS", 0.10))
+        w('\t' + poly([(col_x[0] - 0.60, row_y[0] + 0.16), (col_x[0] - 0.30, row_y[0] + 0.16), (col_x[0] - 0.60, row_y[0] + 0.46)], "F.Fab", 0.05))
     # 本体轮廓
     for a, b in [(0, 1), (1, 2), (2, 3), (3, 0)]:
         xs = [-hx, hx, hx, -hx]; ys = [-hy, -hy, hy, hy]
@@ -163,8 +169,9 @@ def gen_kicad(cfg, geo, out_dir):
     def cross(x, y, r, layer="F.Fab", wd=0.05):
         w('\t' + line(x - r, y, x + r, y, layer, wd))
         w('\t' + line(x, y - r, x, y + r, layer, wd))
-    cross(0, 0, 0.35, "F.Fab", 0.08)
-    w(f'\t(fp_text user "BODY(0,0)" (at -0.55 0.5) (layer {"F.Fab"}) (effects (font (size 0.4 0.4) (thickness 0.06))))')
+    if not plain_bga:
+        cross(0, 0, 0.35, "F.Fab", 0.08)
+        w(f'\t(fp_text user "BODY(0,0)" (at -0.55 0.5) (layer {"F.Fab"}) (effects (font (size 0.4 0.4) (thickness 0.06))))')
     # 合并坐标重合的中心（如 BGA==OPT 时只画一次，避免标签重叠）
     _uniq = {}
     for k, (x, y) in centers.items():
@@ -472,15 +479,20 @@ def gen_allegro(cfg, geo, out_dir):
     a(f'(setq body_pts (list (list {f4(bx0)} {f4(by0)}) (list {f4(bx1)} {f4(by0)})')
     a(f'                     (list {f4(bx1)} {f4(by1)}) (list {f4(bx0)} {f4(by1)}) (list {f4(bx0)} {f4(by0)})))')
     a(f'(errset (axlDBCreateLine body_pts 0.05 "PACKAGE GEOMETRY/ASSEMBLY_TOP"))')
-    a(f'(errset (axlDBCreateLine body_pts 0.15 "PACKAGE GEOMETRY/SILKSCREEN_TOP"))')
+    plain_bga = c.get('package_family') == 'bga'
+    if not plain_bga:
+        a(f'(errset (axlDBCreateLine body_pts 0.15 "PACKAGE GEOMETRY/SILKSCREEN_TOP"))')
     # 4) A1 圆点 + pin1 丝印三角
     a(f";; ---- 4) A1 索引圆点 + pin1 丝印三角 (位于 A1 焊盘左侧, 顶点指向 A1) ----")
     a1x, a1y = g["col_x"][0], g["row_y"][0]
     cx, cy, r = a1x - 0.45, a1y + 0.45, 0.15
+    if plain_bga:
+        cx, cy, r = bx0 - .11, a1y, .04
     a(f'(errset (axlDBCreateCircle (list {f4(cx)}:{f4(cy)} {f4(r)}) 0.0500 "PACKAGE GEOMETRY/SILKSCREEN_TOP"))')
     tri = [(a1x - 0.35, a1y - 0.16), (a1x - 0.35, a1y + 0.16), (a1x - 0.65, a1y), (a1x - 0.35, a1y - 0.16)]
     a('(setq tri_pts (list ' + ' '.join(f'(list {f4(x)} {f4(y)})' for x, y in tri) + '))')
-    a('(errset (axlDBCreateLine tri_pts 0.08 "PACKAGE GEOMETRY/SILKSCREEN_TOP"))')
+    if not plain_bga:
+        a('(errset (axlDBCreateLine tri_pts 0.08 "PACKAGE GEOMETRY/SILKSCREEN_TOP"))')
     # 4.5) REFDES 文字（Allegro Create Symbol 必需）
     a(f";; ---- 4.5) REFDES 文字 (Create Symbol 必需) ----")
     a(f'(unless (axlDBCreateText "#REFDES" (list 0.0 {f4(by1+0.55)})')
@@ -503,11 +515,12 @@ def gen_allegro(cfg, geo, out_dir):
     def cross(cx2, cy2, rr, w):
         a(f'(errset (axlDBCreateLine (list (list {f4(cx2-rr)} {f4(cy2)}) (list {f4(cx2+rr)} {f4(cy2)})) {f4(w)} "PACKAGE GEOMETRY/ASSEMBLY_TOP"))')
         a(f'(errset (axlDBCreateLine (list (list {f4(cx2)} {f4(cy2-rr)}) (list {f4(cx2)} {f4(cy2+rr)})) {f4(w)} "PACKAGE GEOMETRY/ASSEMBLY_TOP"))')
-    cross(0.0, 0.0, 0.12, 0)
+    if not plain_bga:
+        cross(0.0, 0.0, 0.12, 0)
     bx, by = c["centers"]["BGA"]
     ox, oy = c["centers"]["OPT"]
     cross(bx, by, 0.10, 0)
-    if (round(bx, 4), round(by, 4)) != (round(ox, 4), round(oy, 4)):
+    if not plain_bga and (round(bx, 4), round(by, 4)) != (round(ox, 4), round(oy, 4)):
         cross(ox, oy, 0.10, 0)
     for mark in style['annotations']:
         lx,ly=mark['label']

@@ -1,13 +1,12 @@
 const fs=require('fs');
 const assert=require('assert');
-const {chromium}=require('playwright');
-if(!process.env.GC4693_PDF)throw new Error('Set GC4693_PDF to the local GC4693 V1.0 datasheet');
+const {chromium}=require('C:/Users/mdc/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 (async()=>{let browser=await chromium.launch({headless:true,channel:'msedge'});try{
  const page=await browser.newPage({viewport:{width:1440,height:950}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(process.env.SYMBOL_STUDIO_URL||'http://127.0.0.1:8765/');await page.waitForFunction(()=>state!==null);
  await page.evaluate(()=>act({action:'new'}));
  await page.evaluate(()=>pick('import'));
- await page.locator('#file').setInputFiles(process.env.GC4693_PDF);
+ await page.locator('#file').setInputFiles('E:/ZN-WORK/work/12-sensor-datasheet/SHSAE-4M-3054 GC4693-C35YA CSP Datasheet V1.0.pdf');
  await page.waitForFunction(()=>!state.job.busy&&state.project.pins.length===35&&state.project.pcb?.spec,{},{timeout:90000});
  await page.waitForTimeout(1200);if(await page.locator('#dialog').isVisible())await page.getByRole('button',{name:'保留单 PART',exact:true}).click();
  assert.equal(await page.evaluate(()=>state.project.pcb.confirmed),false);

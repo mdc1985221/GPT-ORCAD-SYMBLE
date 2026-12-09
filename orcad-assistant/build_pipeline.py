@@ -77,6 +77,7 @@ proc str {{s}} {{return [DboTclHelper_sMakeCString $s]}}
 proc sv {{s}} {{return [DboTclHelper_sGetConstCharPtr $s]}}
 proc hx {{s}} {{binary scan [encoding convertto utf-8 $s] H* h; return $h}}
 proc xy {{p}} {{return "[DboTclHelper_sGetCPointX $p]|[DboTclHelper_sGetCPointY $p]"}}
+proc pt {{x y}} {{return [DboTclHelper_sMakeCPoint $x $y]}}
 set s [DboTclHelper_sCreateSession]
 set st [DboState]
 set lib [$s GetLib [str {q(str(Path(path).resolve()).replace(chr(92), '/'))}] $st]
@@ -120,11 +121,40 @@ while {{$idx < 10000}} {{
  set st0 [DboState]; set p0 [$pin GetStartPoint $st0]
  set st1 [DboState]; set p1 [$pin GetHotSpot $st1]
  puts "PIN|[hx [sv $cs]]|[hx [sv $nm]]|$typ|[xy $p0]|[xy $p1]"
+ if {{[$pin GetIsNoConnect [DboState]]}} {{
+  if {{$typ == 7}} {{error "No Connect pin is Power"}}
+  puts "NC_PIN|[hx [sv $cs]]"
+ }}
  incr idx
 }}
 if {{$idx == 10000}} {{error "Pin iteration limit"}}
 set cs [str ""]; set extra [$dev GetPinNumber $idx $cs]
 if {{![$extra Failed] && [sv $cs] ne ""}} {{error "Extra device pin number"}}
+
+# Place the reopened symbol in a disposable schematic and check the native
+# connection-point lookup with absolute page coordinates.
+set ds [DboState]
+set dsn [$s CreateDesign [str [file join [pwd] grid-check.dsn]] $ds]
+if {{[$ds Failed] || $dsn eq "NULL"}} {{error "Grid check design creation failed"}}
+set sch [[$dsn GetContainingLib] NewSchematic [str GRID_CHECK] $ds]
+if {{[$ds Failed] || $sch eq "NULL"}} {{error "Grid check schematic creation failed"}}
+$dsn SetRoot $sch
+set page [$sch NewPage $ds [str PAGE1]]
+if {{[$ds Failed] || $page eq "NULL"}} {{error "Grid check page creation failed"}}
+set inst [$page NewPlacedInst $ds [str "GRID_CHECK"] $pn $part $dev [pt 100 100]]
+if {{[$ds Failed] || $inst eq "NULL"}} {{error "Grid check part placement failed"}}
+set placedPins [$inst NewPinsIter [DboState]]
+for {{set n 0}} {{$n < 10000}} {{incr n}} {{
+ set ps [DboState]; set pin [$placedPins NextPin $ps]
+ if {{[$ps Failed] || $pin eq "NULL"}} break
+ set cs [str ""]; $pin GetPinNumber $cs
+ set ps [DboState]; set point [$pin GetOffsetHotSpot $ps]
+ if {{[$ps Failed]}} {{error "Grid check cannot read placed pin"}}
+ set onGrid [expr {{[DboTclHelper_sGetCPointX $point] % 10 == 0 && [DboTclHelper_sGetCPointY $point] % 10 == 0}}]
+ set found [$inst GetPinByHotSpot $point [DboState]]
+ puts "PLACED_PIN|[hx [sv $cs]]|[xy $point]|[expr {{$onGrid && $found eq $pin}}]"
+}}
+if {{$n == 10000}} {{error "Placed pin iteration limit"}}
 DboTclHelper_sDeleteSession $s
 puts "VERIFY_COMPLETE"
 '''
@@ -133,6 +163,8 @@ puts "VERIFY_COMPLETE"
     if 'VERIFY_COMPLETE' not in output:
         raise RuntimeError('回读未正常完成')
     actual = []
+    placed = []
+    nc_pins = set()
     footprint = None
     for line in output.splitlines():
         if line.startswith('FOOTPRINT|'):
@@ -140,8 +172,19 @@ puts "VERIFY_COMPLETE"
         elif line.startswith('PIN|'):
             _, pid, name, *numbers = line.split('|')
             actual.append((bytes.fromhex(pid).decode('utf-8'), bytes.fromhex(name).decode('utf-8'), *map(int, numbers)))
+        elif line.startswith('PLACED_PIN|'):
+            _, pin, x, y, hit = line.split('|')
+            placed.append((bytes.fromhex(pin).decode('utf-8'), int(x), int(y), int(hit)))
+        elif line.startswith('NC_PIN|'):
+            nc_pins.add(bytes.fromhex(line.split('|')[1]).decode('utf-8'))
     if footprint != cfg['pcb_footprint']:
         raise ValueError('回读 PCB Footprint 与项目不一致')
+    if nc_pins != {pin for pin, (_, kind) in cfg['MASTER'].items() if kind == 'NC'}:
+        raise ValueError('Capture No Connect 引脚标记与项目不一致')
+    expected_placement = {(pin, x + 100, y + 100, 1) for pin, *_, x, y in actual}
+    if len(placed) != len(actual) or set(placed) != expected_placement:
+        missed = sorted(expected_placement - set(placed))[:5]
+        raise ValueError(f'Capture 放置后接线点格点校验失败：{missed}')
     return actual
 
 
@@ -187,7 +230,7 @@ def build(project, env, output_root, progress=lambda msg: None):
             missing = sorted(set(expected) - set(actual))[:5]
             extra = sorted(set(actual) - set(expected))[:5]
             raise ValueError(f'OLB 回读与布局不一致：期望 {len(expected)} 脚，实际 {len(actual)} 脚；缺失 {missing}；异常 {extra}')
-        report = dict(status='PASS', pins=len(actual), checks=['编号与名称配对', '电气类型', '全部端点坐标', '单一 device', 'PCB Footprint', '外框二进制回读'],
+        report = dict(status='PASS', pins=len(actual), checks=['编号与名称配对', '电气类型', '全部端点坐标', 'Capture 放置后接线点格点命中', '单一 device', 'PCB Footprint', '外框二进制回读'],
                       frame=frame, source_review='user_confirmed' if project.get('sources') else 'manual_input',
                       limitation='布局预览不是 Capture 截图；字体显示和实际网表/PCB 导入需在目标工程检查。')
         if graphics:
@@ -240,8 +283,10 @@ def build_multipart(project, env, output_root, progress):
                       '$part SetPackagePtr $pkg', '$part SetCellPtr $cell', '$part RemoveSymbolPins',
                       f'set dev [$pkg NewDevice [str {q(section)}] {number} $cell $st]']
             for idx, (pid, pname, typ, sx, sy, hx, hy) in enumerate(pins):
-                lines += [f'$part NewSymbolPinScalar $st [str {q(pname)}] {typ} [pt {sx} {sy}] [pt {hx} {hy}] 1 {idx}',
-                          f'$dev NewPinNumber [str {q(pid)}] [DboTclHelper_sMakeInt {idx}]']
+                lines.append(f'set pin [$part NewSymbolPinScalar $st [str {q(pname)}] {typ} [pt {sx} {sy}] [pt {hx} {hy}] 1 {idx}]')
+                if cfg['MASTER'][pid][1] == 'NC':
+                    lines.append('$pin SetIsNoConnect 1')
+                lines.append(f'$dev NewPinNumber [str {q(pid)}] [DboTclHelper_sMakeInt {idx}]')
             lines += ['$part SetReference [str "U"]', f'$part SetPartValue [str {q(device)}]',
                       '$part SetPinNumbersAreVisible 1',
                       'set propIter [$part NewDisplayPropsIter [DboState]]',
@@ -283,7 +328,7 @@ def build_multipart(project, env, output_root, progress):
             raise ValueError('多 PART 的总引脚数不一致')
         report = dict(status='PASS', pins=len(project['pins']), parts=len(sections), sections=checked,
                       package=device, heterogeneous=True, frame=frame,
-                      checks=['同一 package', '异构多单元', '完整且互不重复脚号', '逐 PART 名称/类型/坐标回读', 'PCB Footprint', '全部外框'])
+                      checks=['同一 package', '异构多单元', '完整且互不重复脚号', '逐 PART 名称/类型/坐标回读', 'Capture 放置后接线点格点命中', 'PCB Footprint', '全部外框'])
         report['file_hashes']=core.artifact_hashes(staging,[olb,staging/'project.json'])
         core.atomic_json(staging / 'verification.json', report)
         destination = root / (device + '-' + token)

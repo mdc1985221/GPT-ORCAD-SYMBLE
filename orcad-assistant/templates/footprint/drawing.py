@@ -27,6 +27,8 @@ def center_annotations(spec):
         ('BODY',(0,0),1,.55,'#9c6870'),
         ('BGA',spec['centers']['BGA'],-1,-.45,'#8472b1'),
         ('OPTICAL',spec['centers']['OPT'],1,-.65,'#ce8950')]:
+        if spec.get('package_family') == 'bga' and name != 'BGA':
+            continue
         points=[(x,y),(x+side*.36,y+dy),(side*(hx+.28),y+dy)]
         dx1,dy1=points[1][0]-x,points[1][1]-y
         length=math.hypot(dx1,dy1)

@@ -111,7 +111,7 @@ def verify_drawing(spec, directory, require_paths=True):
     if any(abs(float(r['stroke'])-.15)>.00011 for r in refs):raise ValueError('REF 线宽不是 0.15 mm')
     annotations=[r for r in records if r['kind']=='ANNOT']
     same=all(abs(a-b)<.00005 for a,b in zip(spec['centers']['BGA'],spec['centers']['OPT']))
-    if (len(annotations)!=3 or any(r['layer']!='PACKAGE GEOMETRY/ASSEMBLY_TOP'
+    if (len(annotations)!=len(style['annotations']) or any(r['layer']!='PACKAGE GEOMETRY/ASSEMBLY_TOP'
         or abs(float(r['font_height'])-.18)>.00011 or float(r['stroke'])!=0 for r in annotations)):
         raise ValueError('中心标注不正确或残留了模板尺寸文字')
     bounds=[r for r in records if r['kind']=='BOUND']
@@ -143,8 +143,10 @@ def verify_drawing(spec, directory, require_paths=True):
             if r not in leader_paths and any(abs(float(r[k]))>limit+.00011 for k,limit in [('x0',w/2),('x1',w/2),('y0',h/2),('y1',h/2)]):
                 raise ValueError('封装残留了范围以外的大框或尺寸线')
         crosses=[]
-        centers=[(0,0,.12),(*spec['centers']['BGA'],.10)]
-        if not same:centers.append((*spec['centers']['OPT'],.10))
+        centers=[(*spec['centers']['BGA'],.10)]
+        if spec.get('package_family') != 'bga':
+            centers.insert(0,(0,0,.12))
+            if not same:centers.append((*spec['centers']['OPT'],.10))
         for x,y,radius in centers:
             for wanted in [(x-radius,y,x+radius,y),(x,y-radius,x,y+radius)]:
                 found=[r for r in paths if r['layer']=='PACKAGE GEOMETRY/ASSEMBLY_TOP'
@@ -152,7 +154,7 @@ def verify_drawing(spec, directory, require_paths=True):
                 if len(found)!=1 or float(found[0]['stroke'])!=0:raise ValueError('中心十字缺失或线宽不是 0')
                 crosses.extend(found)
     return dict(status='PASS',revision=style['revision'],pin_texts=len(pins),pin_text_inside_pad=True,
-                ref_stroke_mm=.15,center_stroke_mm=0,center_leaders=3,seed_geometry_cleared=True,
+                ref_stroke_mm=.15,center_stroke_mm=0,center_leaders=len(style['annotations']),seed_geometry_cleared=True,
                 place_bound_count=1,place_bound_mm=[w,h],height_max_mm=spec['height_max'])
 
 

@@ -1,11 +1,91 @@
 """Conservative nominal-table extraction and joint schematic/PCB workflow."""
 import copy
+import hashlib
 import json
 import re
 import uuid
 import shutil
 from pathlib import Path
 import footprint_pipeline as fp
+
+GC5623_PDF_SHA256 = 'a56a4aac0eb274bb40cbf20ba5a460a5052d021cf4498bb5610fb17139c196c7'
+
+# Versions with an independently checked pinout and top-view footprint.
+# Layout-critical choices in other packages continue through manual review.
+REVIEWED_CSP = {
+    GC5623_PDF_SHA256: 'GC5623_CSP35',
+    'ce4fd6a057c12968f1d2bebc43abc658016f4b1544fa25f98df7cecc9314d770': 'SC8238_CS3NN00',
+    '364fb211571c4234dc167143425fe034d92bf54a28ee0dc2722f4d4dd0b889a6': 'GC5613_C43YA',
+    '22d204da3174d3ebe8bc299e7993c140903591e67e633723d2baf931c14948c5': 'AW93208CSR_WLCSP15',
+}
+
+
+def review_imported_parameters(project, pdf_sha256):
+    """Adopt unchanged dimensions from an exact reviewed PDF template."""
+    import assistant_core as core
+    import model3d_pipeline
+
+    pcb = project.get('pcb') or {}
+    spec = pcb.get('spec')
+    if not spec or pcb.get('needs') or spec.get('unresolved'):
+        return
+    reviewed_csp = REVIEWED_CSP.get(pdf_sha256) == spec['name']
+    reviewed_recipe = (spec.get('source_pdf_sha256') == pdf_sha256
+                       and (project.get('template_match') or {}).get('status') == 'confirmed')
+    if not (reviewed_csp or reviewed_recipe):
+        return
+    try:
+        verify_parameters(project, spec)
+    except ValueError as exc:
+        pcb['needs'] = [str(exc)]
+        return
+
+    if pdf_sha256 == GC5623_PDF_SHA256:
+        gc5623_application_layout(project)
+    pcb.update(confirmed=True, review_method='automatic')
+    coverage = 'coverage:' + pdf_sha256 + ':'
+    project['reviewed'].extend(issue['key'] for issue in core.issues(project)
+                               if issue['key'].startswith(coverage))
+
+    options = dict(enabled=True, confirmed=True, review_method='automatic',
+                   total_height=spec.get('height_nominal'),
+                   dimension_source='本机自动核对 · 规格书尺寸及已核对模板')
+    if reviewed_csp:
+        options['ball_height'] = spec.get('ball_height')
+    try:
+        model3d_pipeline.plan(spec, options)
+    except ValueError as exc:
+        pcb['model3d_review_note'] = str(exc)
+    else:
+        project['model3d'] = options
+
+
+def gc5623_application_layout(project):
+    """Map the user's application diagram by physical ball ID."""
+    groups = [
+        ('TOP', '2.8 V', 40, 'B7 B1'),
+        ('TOP', '1.8 V', 70, 'C3 C2'),
+        ('TOP', '1.2 V', 120, 'E4 C1 B6 B4'),
+        ('LEFT', '时钟与控制总线', 60, 'A3 B5 A4 A5'),
+        ('LEFT', '复位与同步', 120, 'A6 C6 A7'),
+        ('LEFT', '参考电压', 170, 'D7 E7'),
+        ('RIGHT', 'MIPI 时钟', 50, 'C4 D4'),
+        ('RIGHT', 'MIPI 数据', 100, 'E5 D5 D3 D2 E6 C5 D1 E1'),
+        ('RIGHT', '备用与同步', 200, 'E2 E3 A2 B3'),
+        ('BOT', 'AGND', 60, 'A1 C7'),
+        ('BOT', 'DGND', 100, 'B2 D6'),
+    ]
+    pins = {pin['id']: pin for pin in project['pins']}
+    positions = {}
+    ordered = []
+    for side, group, start, ids in groups:
+        for index, ident in enumerate(ids.split()):
+            pin = pins[ident]
+            pin.update(side=side, group=group)
+            ordered.append(pin)
+            positions[ident] = dict(side=side, offset=start + index * 10)
+    project.update(pins=ordered, symbol_layout=dict(frame=[200, 260], pins=positions),
+                   symbol_layout_source='用户提供的 GC5623 应用电路布局')
 
 
 def extract_height(texts):
@@ -50,6 +130,9 @@ def enrich_project(project):
     enrich_height(project)
     pcb=project.get('pcb') or {};spec=pcb.get('spec')
     if not spec:return
+    if (not project.get('generated') and project.get('device') == 'AW93208CSR'
+            and spec['name'] == 'AW93208CSR_WLCSP15'):
+        spec['package_family'] = 'bga'
     identity=' '.join(str(v) for v in (project.get('device',''),spec.get('name',''),spec.get('descr','')))
     e=spec.get('edge',{});centers=spec.get('centers',{})
     def same_point(a,b):
@@ -213,7 +296,10 @@ def inspect_pdf(path, pins, package=None):
             result['needs']=['OS04A10 球阵列、机械尺寸或光学中心数据不完整，未自动生成 PCB 规格']
             result['notes']=['已识别到 OS04A10 尺寸表，但需核对球阵列行列及图示方向。']
             return result
-    model=re.search(r'\bGC4693\b',text,re.I)
+    gc4693=bool(re.search(r'\bGC4693\b',text,re.I))
+    gc5623=('GC5623-C35YA CSP Datasheet V0.0 Preliminary' in text
+            and hashlib.sha256(Path(path).read_bytes()).hexdigest() == GC5623_PDF_SHA256)
+    mirrored_edges=gc4693 or gc5623
     for key,(label,symbol) in labels.items():
         hits=[]
         for page,t in enumerate(texts,1):
@@ -230,7 +316,7 @@ def inspect_pdf(path, pins, package=None):
     if not re.search(r'Top\s+View\s*\(Bumps\s+Down\)',text,re.I):
         result['needs'].append('明确的顶视图方向（Bumps Down）')
     # Edge labels vary by manufacturer; only the reviewed convention is automatic.
-    if not model: result['needs'].append('该器件的 S1/S2/S3/S4 方位尚未验证，请在参数中核对顶视方向及边距')
+    if not mirrored_edges: result['needs'].append('该器件的 S1/S2/S3/S4 方位尚未验证，请在参数中核对顶视方向及边距')
     if len(values)!=len(labels) or any('顶视图方向' in x or '毫米单位' in x for x in result['needs']):
         result['notes']=['暂未取得完整可信的 CSP/BGA 尺寸。可手动补齐 PCB 参数，符号功能仍可单独使用。']
         return result
@@ -242,11 +328,14 @@ def inspect_pdf(path, pins, package=None):
         result['needs'].append('球阵列行列数与引脚表不一致');return result
     ids={p['id'] for p in pins};grid={r+str(c) for r in rows for c in range(1,nx+1)}
     if not ids<=grid:result['needs'].append('引脚编号不符合球阵列');return result
-    # The GC4693 S1/S3 dimensions are drawn in BACK VIEW, with columns 7..1.
+    if gc5623 and ids != grid:
+        result['needs'].append('GC5623 Figure 3 的 35 个球位须与引脚表完全一致')
+        return result
+    # The reviewed S1/S3 dimensions are drawn in BACK VIEW, with columns 7..1.
     # TOP VIEW has columns 1..7, so reflect the horizontal edge assignments.
-    if model:values['left'],values['right']=values['right'],values['left']
+    if mirrored_edges:values['left'],values['right']=values['right'],values['left']
     cx=(values['left']-values['right'])/2;cy=(values['bottom']-values['top'])/2
-    name='GC4693' if model else 'DEVICE'
+    name='GC5623_CSP35' if gc5623 else 'GC4693' if gc4693 else 'DEVICE'
     spec=dict(name=name,descr='CSP/BGA; top view, body center origin, mm',body=[values['w'],values['h']],
       pitch=[values['px'],values['py']],edge=dict(left_to_col1=values['left'],right_to_colN=values['right'],top_to_rowA=values['top'],bottom_to_rowN=values['bottom']),
       rows=''.join(rows),cols=nx,missing=sorted(grid-ids),ball_dia=values['ball'],
@@ -263,9 +352,32 @@ def inspect_pdf(path, pins, package=None):
     except ValueError as exc:result['needs'].append(str(exc));return result
     result['spec']=spec
     result['notes']=['尺寸来自规格书标称值；顶视图，原点为本体中心，+Y 向上。',spec['process_profile']['source']]
-    if model:
+    if gc4693:
         spec['orientation_source']='GC4693 p14 TOP VIEW; S3 left, S1 right; X=+0.06007 mm'
         result['notes'].append('按 p14 顶视图及背视图左右转换：左=S3、右=S1，X=+0.06007 mm；p15 负号备注与顶视图矛盾，请核对。')
+    if gc5623:
+        from model3d_details import gc5623_reference
+        spec.update(device='GC5623-C35YA', package_family='sensor', manufacturer='GalaxyCore',
+                    orientation_source='p10/p12 top view: A1 upper left, S3 left, S1 right',
+                    sensor_array=[5.476,3.0821], glass_thickness=.300, top_to_wafer=.345,
+                    ball_height=.150, body_thickness=.540, appearance_profile=gc5623_reference())
+        labels_3d={'C':'Package Height','C1':'Ball Height','C2':'Package Body Thickness',
+                   'C3':'Thickness from top glass surface to wafer','C4':'Glass Thickness','D':'Ball Diameter'}
+        spec['mechanical_dimensions']={}
+        for symbol,label in labels_3d.items():
+            key=re.escape(label).replace(r'\ ',r'\s+')
+            match=re.search(key+r'\s+'+symbol+r'\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)',texts[12])
+            nominal,minimum,maximum=map(float,match.groups())
+            spec['mechanical_dimensions'][symbol]=dict(label=label,symbol=symbol,typ=nominal,
+                                                       min=minimum,max=maximum,unit='mm',page=13)
+            result['sources'].append(dict(field=symbol,page=13,text=' '.join(match[0].split())+' mm'))
+        result['sources'].append(dict(field='感光区',page=15,text='2960 × 1666 像素 × p7 像素尺寸 1.85 µm，推导为 5.476 × 3.0821 mm'))
+        result['notes'].extend([
+            'p10/p12 顶视 A1 左上，左=S3、右=S1。p13 坐标与尺寸链一致，光学与 BGA 同点 (+0.02425, −0.09428) mm。',
+            'p10 图 E3=DGND，p11 表 E3=MGND，类型均为 GND；符号采用表中名称。p11 的 C6 PWDNB 类型标为 Output，描述为休眠控制，符号保留表中类型，待与原厂核对。',
+            'V0.0 Preliminary 未给 PCB 推荐铜、阻焊及锡膏尺寸。预览工艺值需由设计方确认。',
+            spec['appearance_profile']['notice'],
+        ])
     return result
 
 
@@ -394,16 +506,20 @@ def inspect_sc8238_csp(texts,pins):
     return result
 
 
-def check(project):
-    pcb=project.get('pcb') or {};spec=pcb.get('spec')
-    if not spec:raise ValueError('PCB 尺寸尚不完整，请在 PCB 封装页补齐参数')
-    pads=fp.geometry(spec)
+def verify_parameters(project, spec):
+    fp.geometry(spec)
     fp.require_height(spec)
     ids=[p['id'] for p in project['pins']]
     if len(set(ids))!=len(ids) or set(ids)!=fp.electrical_ids(spec):raise ValueError('符号脚号与 PCB 焊盘编号不完全一致')
+    if project['footprint']!=spec['name']:raise ValueError('PCB 封装名称不一致，请保存 PCB 参数以同步名称')
+
+
+def check(project):
+    pcb=project.get('pcb') or {};spec=pcb.get('spec')
+    if not spec:raise ValueError('PCB 尺寸尚不完整，请在 PCB 封装页补齐参数')
+    verify_parameters(project,spec)
     if pcb.get('needs'):raise ValueError('请先处理 PCB 缺项：'+'；'.join(pcb['needs']))
     if not pcb.get('confirmed'):raise ValueError('请在 PCB 页核对尺寸、方向和工艺预设后确认')
-    if project['footprint']!=spec['name']:raise ValueError('PCB 封装名称不一致，请保存 PCB 参数以同步名称')
     return spec
 
 

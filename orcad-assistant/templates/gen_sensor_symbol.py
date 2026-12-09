@@ -157,7 +157,7 @@ def build(config, output_dir='.', dry_run=False):
         else:
             NAME[ball] = base
 
-    TYPE_INT = {'PWR': 7, 'GND': 7, 'NC': 7, 'IN': 0, 'OUT': 2, 'IO': 3, 'ANA': 3, 'PASS': 1}
+    TYPE_INT = {'PWR': 7, 'GND': 7, 'NC': 1, 'IN': 0, 'OUT': 2, 'IO': 3, 'ANA': 3, 'PASS': 1}
     if len(set(NAME.values())) != len(NAME):
         raise ValueError('添加后缀后名称仍有冲突，请修改重复名称')
     if PITCH < 10 or PITCH % 10 or any(v <= 0 or v % 10 for v in (W, H)):
@@ -322,7 +322,9 @@ def build(config, output_dir='.', dry_run=False):
     A('# 3) 加引脚（顺序即 slot index）')
     A('set idx 0')
     for ball, name, ti, sx, sy, hx, hy in pins:
-        A(f'$part NewSymbolPinScalar $st [str {tcl_quote(name)}] {ti} [pt {sx} {sy}] [pt {hx} {hy}] 1 $idx')
+        A(f'set pin [$part NewSymbolPinScalar $st [str {tcl_quote(name)}] {ti} [pt {sx} {sy}] [pt {hx} {hy}] 1 $idx]')
+        if MASTER[ball][1] == 'NC':
+            A('$pin SetIsNoConnect 1')
         A(f'$dev NewPinNumber [str {tcl_quote(ball)}] [DboTclHelper_sMakeInt $idx]')
         A('incr idx')
     A('')

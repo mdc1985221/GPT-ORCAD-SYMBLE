@@ -25,9 +25,23 @@ function zipLabel(flags,includeDra){
  const parts=[flags.olb?'OLB':'',flags.pcb?'PCB':'',flags.step?'STEP':'',includeDra&&flags.dra?'DRA':''].filter(Boolean).join(' / ')||'库文件';
  return '下载设计 ZIP（包内：'+parts+(flags.dra&&!includeDra?'；DRA 可勾选加入':'')+'）';
 }
-function preferredLibraryItems(items){
+function normalizeIdentity(value){return String(value??'').trim().toUpperCase()}
+function libraryVersionKey(item){
+ return JSON.stringify([item.manufacturer,item.device,item.footprint,item.pins,item.parts].map(normalizeIdentity));
+}
+function versionScore(item){
+ const extensions=new Set((item.files||[]).map(file=>String(file.path).split('.').pop().toLowerCase()));
+ const olb=item.files?extensions.has('olb'):item.symbol!==false;
+ const pcb=item.files?extensions.has('psm')&&extensions.has('pad'):!!item.pcb;
+ const step=item.files?extensions.has('step'):item.model3d_status==='generated';
+ return 2*(Number(olb)+Number(pcb)+Number(step))+Number(item.status==='PASS'||item.build_passed===true);
+}
+function preferredLibraryItems(items,keyFor=libraryVersionKey){
  const groups=new Map();
- for(const item of items){const key=[item.manufacturer||'',item.device,item.footprint,item.pins,item.parts].map(v=>String(v).trim().toUpperCase()).join('|');const old=groups.get(key);const score=i=>Number(!!i.pcb)+Number(i.model3d_status==='generated');if(!old||score(item)>score(old)||score(item)===score(old)&&String(item.created)>String(old.created))groups.set(key,item)}
+ for(const item of items){
+  const key=keyFor(item),old=groups.get(key),score=versionScore(item),previous=old&&versionScore(old);
+  if(!old||score>previous||(score===previous&&String(item.created)>String(old.created)))groups.set(key,item);
+ }
  return [...groups.values()];
 }
 function displayedLibraryItems(){return libraryVersions==='all'?libraryData.items:preferredLibraryItems(libraryData.items)}

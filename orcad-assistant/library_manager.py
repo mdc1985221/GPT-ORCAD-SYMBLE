@@ -16,11 +16,13 @@ import model3d_pipeline as model3d
 CATEGORIES=[dict(id=k,label=v) for k,v in (
     ('resistor','电阻'),('capacitor','电容'),('inductor','电感'),('diode','二极管'),
     ('transistor','晶体管'),('ic-power','IC / 电源'),('ic-memory','IC / 存储器'),
-    ('ic-interface','IC / 接口'),('ic-sensor','IC / 传感器'),('ic-other','IC / 其他'),
+    ('ic-interface','IC / 接口'),('ic-sensor','IC / 传感器'),('ic-bga','IC / BGA'),('ic-other','IC / 其他'),
     ('connector','连接器'),('connector-dip','连接器 / DIP（单排、双排通孔）'),('crystal','晶振'),('other','其他'))]
 
 
 def suggest_category(project):
+    if ((project.get('pcb') or {}).get('spec') or {}).get('package_family') == 'bga':
+        return 'ic-bga'
     text=' '.join(str(project.get(k,'')) for k in ('device','description','footprint')).upper()
     rule=project.get('connector_rule') or {}
     if rule.get('mounting')=='PTH' and rule.get('rows') in (1,2):return 'connector-dip'
@@ -67,7 +69,7 @@ class Library:
             for key,relative in [('capture','symbol'),('psmpath','pcb/psm'),('padpath','pcb/pad'),('model3d','3d')]}
         snapshot=json.loads((folder/'_internal/project.json').read_text(encoding='utf8'))
         item['manufacturer']=snapshot.get('manufacturer','')
-        item['category_label']=next(c['label'] for c in CATEGORIES if c['id']==item['category'])
+        item['category_label']=next((c['label'] for c in CATEGORIES if c['id']==item['category']),item['category'])
         return item
 
     def list(self):

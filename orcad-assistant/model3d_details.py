@@ -2,6 +2,27 @@
 import math
 
 
+def gc5623_reference():
+    """Undimensioned artwork in GC5623-C35YA V0.0 Figure 4, top and back views."""
+    def rect(x, y, width, height):
+        return [(x-117)/600, (y-94)/405, (x+width-117)/600, (y+height-94)/405]
+
+    top_x = [147,170,193,215,238,261,284,306,329,352,374,397,420,
+             443,465,488,511,534,556,579,602,624,647,670]
+    bottom_x = [133,147,160,371,391,411,431,451,471,491,511,531,
+                551,571,591,612,625,639,653,666,680,694]
+    edge_features = [rect(x,97,7,7) for x in top_x]
+    edge_features.extend(rect(x,488,7,7) for x in bottom_x)
+    edge_features.extend(rect(121,y,7,8) for y in (162,176))
+    # The filled back-side marker is mirrored to the PCB top-view axis.
+    back_marker = [[1-(x-73)/602,(y-69)/407] for x,y in [(149,357),(173,357),(173,381)]]
+    return dict(revision=1, source_page=12, source='GC5623-C35YA V0.0 Figure 4',
+                accuracy='appearance_only', edge_features=edge_features,
+                perimeter_frames=[rect(129,105,584,382),rect(148,147,542,316),rect(155,153,529,304)],
+                back_marker=back_marker, lower_edge_inset_fraction=.022,
+                notice='p12 的边缘方块、正面细框、背面三角与侧面收边按图示做外观近似。')
+
+
 def sc8238_reference(path):
     import fitz
     with fitz.open(path) as doc:

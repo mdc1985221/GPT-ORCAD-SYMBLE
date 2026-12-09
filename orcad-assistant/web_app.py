@@ -2,6 +2,8 @@
 import base64
 import copy
 import json
+import os
+import re
 import secrets
 import sys
 import threading
@@ -18,6 +20,7 @@ import library_manager
 import history_catalog
 import datasheet_archive
 import model3d_pipeline
+import pdf_ai
 from urllib.parse import urlsplit, parse_qs, quote
 
 BASE = Path(__file__).parent
@@ -54,6 +57,8 @@ class Workspace:
         self.pending_pin_pdf = None
         self.pending_package_pdf = None
         self.pending_pin_package = None
+        self.ai_api_key = os.environ.get('OPENAI_API_KEY', '').strip()
+        self.ai_model = pdf_ai.DEFAULT_MODEL
         self.lock = threading.RLock()
         self.library = library_manager.Library(STATE/'library',STATE/'output')
         history_roots=[('当前工作区',STATE/'output'),('历史验证样例',BASE.parent/'review')]
@@ -96,6 +101,7 @@ class Workspace:
             return dict(layout_template=core.layout_rule(self.project),pcb_preview=pcb_preview, pcb_presentation=style, project=self.project, issues=pending, sections=sections,
                         library_categories=library_manager.CATEGORIES, library_suggestion=library_manager.suggest_category(self.project),
                         job=self.job.copy(), reference=self.reference, preview_error=error, environment=self.env,
+                        pdf_ai=dict(configured=bool(self.ai_api_key), model=self.ai_model),
                         import_recovery=dict(id=self.pending_pin_pdf.parent.name, name=self.pending_pin_pdf.name,
                                              package=self.pending_pin_package) if self.pending_pin_pdf else None,
                         import_package=self.pending_package_pdf and self.pending_package_pdf[1],
@@ -143,7 +149,61 @@ class Workspace:
             if action=='datasheet-backfill':
                 self.datasheet_backfill=self.datasheets.backfill(self.library,self.history_catalog)
                 return self.view()
-            if action in ('import', 'reference', 'import-package'):
+            if action in ('pdf-ai-config', 'pdf-ai-test'):
+                model = str(data.get('model', self.ai_model)).strip()
+                key = str(data.get('key', '')).strip() or self.ai_api_key
+                if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', model):
+                    raise ValueError('请输入有效的 OpenAI 模型 ID。')
+                if key and not re.fullmatch(r'[!-~]{1,1024}', key):
+                    raise ValueError('API 密钥格式有误，请检查是否包含空格。')
+                if action == 'pdf-ai-test':
+                    pdf_ai.test_connection(key, model)
+                self.ai_api_key, self.ai_model = key, model
+                return self.view()
+            if action == 'import-pdf-ai':
+                path = self.pending_pin_pdf
+                if not path or data.get('id') != path.parent.name:
+                    raise ValueError('待补录 PDF 已变化，请从当前页面继续。')
+                if data.get('send_pdf') is not True:
+                    raise ValueError('请先确认发送本次 PDF 给 OpenAI。')
+                if not self.ai_api_key:
+                    raise ValueError('请先在「AI PDF 设置」配置 OpenAI API 密钥。')
+                package, key, model = self.pending_pin_package, self.ai_api_key, self.ai_model
+
+                def work(progress):
+                    progress('正在通过 OpenAI 读取规格书引脚及尺寸线索…')
+                    result = pdf_ai.extract(path, key, model, package)
+                    source = core.source_record(path)
+                    project = core.new_project()
+                    project.update(device=result['device'], expected_count=result['expected_count'],
+                                   pins=result['pins'], sources=[source], ai_extraction=source['sha256'])
+                    if package or result['package']:
+                        project['selected_package'] = package or result['package']
+                    core.auto_layout(project)
+                    pcb = pcb_workflow.inspect_pdf(path, result['pins'], package=package or None)
+                    if pcb.get('device'):
+                        project['device'] = pcb['device']
+                    if pcb.get('spec'):
+                        from polygon_smd import with_rounded_pads
+                        pcb['spec'] = with_rounded_pads(pcb['spec'])
+                        pcb['notes'] = pcb['spec'].get('notes', pcb.get('notes', []))
+                        project['footprint'] = pcb['spec']['name']
+                    pcb['confirmed'] = False
+                    pcb['notes'] = list(pcb.get('notes', []))
+                    pcb['notes'].extend(
+                        f"AI 尺寸线索，待核对 · 第 {row['page']} 页 · {row['field']} {row['text']}"
+                        for row in result['dimensions']
+                    )
+                    project['pcb'] = pcb
+                    with self.lock:
+                        self.snapshot()
+                        self.project = project
+                        self.reference = None
+                        self.pending_pin_pdf = self.pending_pin_package = self.pending_package_pdf = None
+
+                self.start(work)
+                return self.view()
+            elif action in ('import', 'reference', 'import-package'):
                 package = data.get('package')
                 template = data.get('template')
                 if action == 'import-package':
@@ -239,11 +299,18 @@ class Workspace:
                                         if project['footprint']!='DEVICE':
                                             project['device'] = project['pcb']['spec'].get('device', project['pcb'].get('device', project['footprint']))
                                         project['expected_count'] = len(pins)
+                                        manufacturer = project['pcb']['spec'].get('manufacturer')
+                                        if manufacturer:
+                                            project['manufacturer'] = manufacturer
                             pcb = project.get('pcb')
                             if pcb and pcb.get('spec'):
                                 from polygon_smd import with_rounded_pads
                                 pcb['spec'] = with_rounded_pads(pcb['spec'])
                                 pcb['notes'] = pcb['spec'].get('notes', pcb.get('notes', []))
+                            if suffix == '.pdf':
+                                source = next((s for s in project['sources'] if Path(s['path']) == path.resolve()), None)
+                                if source:
+                                    pcb_workflow.review_imported_parameters(project, source['sha256'])
                         with self.lock:
                             self.snapshot()
                             self.project = project
@@ -264,8 +331,12 @@ class Workspace:
                     project['pcb']['spec'] = spec
                     project['pcb']['notes'] = spec.get('notes', project['pcb'].get('notes', []))
                 if action=='build-all' and (project.get('model3d') or {}).get('enabled'):
-                    model3d_pipeline.plan(project['pcb']['spec'],project['model3d'])
-                    model3d_pipeline.runtime()
+                    options = project['model3d']
+                    model3d_pipeline.plan(project['pcb']['spec'],options)
+                    if options.get('review_method') == 'automatic' and not self.model3d_available():
+                        project['model3d'] = dict(options, enabled=False)
+                    else:
+                        model3d_pipeline.runtime()
                 def work(progress):
                     builder = pcb_workflow.build if action=='build-all' else build_pipeline.build
                     result = builder(project,env,STATE/'output',progress)
@@ -285,7 +356,11 @@ class Workspace:
                         if action=='build-all':
                             self.project['pcb'] = project['pcb']
                         self.project['generated'] = result
-                        if result.get('model3d'):self.project['model3d_generated']=result['model3d']
+                        if action=='build-all':
+                            if result.get('model3d'):
+                                self.project['model3d_generated'] = result['model3d']
+                            else:
+                                self.project.pop('model3d_generated', None)
                 self.start(work,kind='build',retry_action=action)
             elif action=='model3d-build':
                 item_id=data.get('id')
@@ -353,9 +428,20 @@ class Workspace:
                     footprint_pipeline.geometry(spec)
                     pcb = candidate.setdefault('pcb',{})
                     if spec.get('family')=='connector' and data.get('confirmed') and not (spec.get('orientation_confirmed') and spec.get('process_accepted')):raise ValueError('连接器需确认脚号方向与工艺边界')
-                    pcb.update(spec=spec,confirmed=bool(data.get('confirmed')),needs=[] if data.get('confirmed') else list(spec.get('unresolved',[])))
+                    confirmed = bool(data.get('confirmed'))
+                    pcb.update(spec=spec, confirmed=confirmed,
+                               needs=[] if confirmed else list(spec.get('unresolved', pcb.get('needs', []))))
+                    pcb.pop('review_method', None)
+                    pcb.pop('model3d_review_note', None)
+                    if confirmed:
+                        pcb['review_method'] = 'manual'
                     candidate['footprint'] = spec['name']
-                    candidate.pop('model3d',None)
+                    options = candidate.get('model3d')
+                    if options and options.get('enabled'):
+                        try:
+                            model3d_pipeline.plan(spec, options)
+                        except ValueError:
+                            candidate.pop('model3d')
                 elif action=='metadata':
                     for key in ('device','footprint','profile'):
                         if key in data:

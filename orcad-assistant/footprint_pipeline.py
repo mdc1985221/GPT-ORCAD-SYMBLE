@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from datetime import datetime
 from templates.footprint.reference_generator import padstack_name
-from templates.footprint.drawing import presentation as ball_presentation
+from templates.footprint.drawing import DRAWING_REVISION, presentation as ball_presentation
 
 BASE=Path(__file__).parent
 TEMPLATES=BASE/'templates'/'footprint'
@@ -92,7 +92,7 @@ def drawing_readback_il(parent='(axlDBGetDesign)', pins='((axlDBGetDesign)->pins
 
 def verify_drawing(spec, directory, require_paths=True):
     require_height(spec)
-    style=presentation(spec)
+    style=ball_presentation(spec, spec.get('drawing_revision', 2))
     records=list(csv.DictReader((Path(directory)/'drawing.csv').open()))
     expected={p[0]:p[1:] for p in geometry(spec)}
     pins=[r for r in records if r['kind']=='PIN']
@@ -135,7 +135,7 @@ def verify_drawing(spec, directory, require_paths=True):
                 found=[r for r in paths if r['layer']=='PACKAGE GEOMETRY/ASSEMBLY_TOP'
                     and float(r['stroke'])==0 and all(abs(float(r[k])-v)<.00011
                         for k,v in zip(('x0','y0','x1','y1'),wanted))]
-                if len(found)!=1:raise ValueError(mark['name']+' 引出线或箭头回读不一致')
+                if len(found)!=1:raise ValueError(mark['name']+' 中心引线回读不一致')
                 leader_paths.extend(found)
         for r in paths:
             if r['layer'] not in {'PACKAGE GEOMETRY/ASSEMBLY_TOP','PACKAGE GEOMETRY/SILKSCREEN_TOP'}:
@@ -153,6 +153,11 @@ def verify_drawing(spec, directory, require_paths=True):
                     and all(abs(float(r[k])-v)<.00011 for k,v in zip(('x0','y0','x1','y1'),wanted))]
                 if len(found)!=1 or float(found[0]['stroke'])!=0:raise ValueError('中心十字缺失或线宽不是 0')
                 crosses.extend(found)
+        if style['revision'] == DRAWING_REVISION:
+            zero_width = [r for r in paths if r['layer'] == 'PACKAGE GEOMETRY/ASSEMBLY_TOP'
+                          and float(r['stroke']) == 0]
+            if len(zero_width) != len(leader_paths) + len(crosses):
+                raise ValueError('装配层残留多余的零线宽线段')
     return dict(status='PASS',revision=style['revision'],pin_texts=len(pins),pin_text_inside_pad=True,
                 ref_stroke_mm=.15,center_stroke_mm=0,center_leaders=len(style['annotations']),seed_geometry_cleared=True,
                 place_bound_count=1,place_bound_mm=[w,h],height_max_mm=spec['height_max'])
@@ -264,7 +269,8 @@ def prepare(spec, output):
       'skill \'(axlSetVariable "NOCONFIRM" t)\'',
       f'skill \'(unless (axlOpenDesign ?design "{name}.dra" ?mode "wf" ?noMru t) (error "Readback open failed"))\'',
       'skill \'(load "read.il")\'','exit','']),encoding='ascii')
-    (output/'spec.json').write_text(json.dumps(spec,ensure_ascii=False,indent=2),encoding='utf-8')
+    saved_spec = dict(spec, drawing_revision=DRAWING_REVISION)
+    (output/'spec.json').write_text(json.dumps(saved_spec,ensure_ascii=False,indent=2),encoding='utf-8')
     with (output/'expected.csv').open('w',newline='') as f:
         writer=csv.writer(f);writer.writerow(['id','x','y']);writer.writerows(expected)
     return adir

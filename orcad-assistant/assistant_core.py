@@ -126,11 +126,11 @@ def invalidate_legacy_pcb(project):
         report['pcb']['status'] = 'REBUILD_PADSTACK'
         generated.pop('archive',None)
         generated['warning'] = '旧版通用 BALL20 名称可能命中 PCB 内的 0.2 mil 旧焊盘。请重新生成，使用新版独立命名 PAD，并更新已有 PCB 的封装实例。'
-    elif 'pcb' in report and report['pcb'].get('drawing',{}).get('revision') != 2:
+    elif 'pcb' in report and report['pcb'].get('drawing',{}).get('revision') not in (2, 3):
         report['status']='REBUILD_GEOMETRY'
         report['pcb']['status']='REBUILD_GEOMETRY'
         generated.pop('archive',None)
-        generated['warning']='请重新生成以更新中心箭头标注、脚号及 Place Bound 高度，并更新 PCB 中的旧封装实例。'
+        generated['warning']='请重新生成以更新中心引线、脚号及 Place Bound 高度，并更新 PCB 中的旧封装实例。'
 
 
 def source_record(path):

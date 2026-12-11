@@ -1,0 +1,30 @@
+name: 贡献封装规则
+description: 分享可复用的原理符号布局、PCB、3D 或规格书提取方法
+title: "[封装规则] "
+body:
+  - type: input
+    id: scope
+    attributes:
+      label: 适用厂家、型号和封装
+      placeholder: 写明已验证的完整料号、封装代码和资料版本
+    validations:
+      required: true
+  - type: textarea
+    id: rule
+    attributes:
+      label: 规则及适用条件
+      description: 填生成步骤、已知限制，以及遇到其他封装变体时怎么选择。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 尺寸、脚号与来源
+      description: 给出公开来源和 PDF 页码。区分规格书值、推导值和工艺预设，说明单位与顶底视转换。
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 已做的验证
+      description: 写明预览、源文件测试、Capture 或 Allegro 回读、STEP 重导入及目标板验证分别完成了哪些。

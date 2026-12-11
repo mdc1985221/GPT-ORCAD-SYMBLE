@@ -1,5 +1,9 @@
 # symble-foot print-auto · 器件符号与 PCB 封装助手
 
+## 反馈与贡献
+
+遇到规格书提取或生成问题，或想分享一套验证过的建库规则，可通过 GitHub 表单提交。代码、模板和回归测试可用 Pull Request 提交。[提交反馈](https://github.com/mdc1985221/GPT-ORCAD-SYMBLE/issues/new/choose) · [贡献指南](CONTRIBUTING.md)
+
 ## 2026-12-09 更新
 
 实际 NC 引脚在 Capture 使用 Passive 和 No Connect。生成后逐 PART 校验放置后的接线点。已核对的 GC5623、GC5613 等规格书可预检 PCB 和 3D 参数后联合生成，器件库和历史页默认显示完整版本。PDF 本地提取失败时，可在「补充引脚表」配置并选择 OpenAI 补录。[更新小结](更新小结-20261209.md)

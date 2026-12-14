@@ -9,6 +9,7 @@ from pathlib import Path
 import footprint_pipeline as fp
 
 GC5623_PDF_SHA256 = 'a56a4aac0eb274bb40cbf20ba5a460a5052d021cf4498bb5610fb17139c196c7'
+BALL_SIZE_COPPER = {'GC5623_CSP35', 'SC835HAI_CSP41_6P346X4P13'}
 
 # Versions with an independently checked pinout and top-view footprint.
 # Layout-critical choices in other packages continue through manual review.
@@ -342,6 +343,7 @@ def inspect_pdf(path, pins, package=None):
       pad_dia=round(values['ball']*.8,4),mask_margin=.0508,paste_dia=round(values['ball']*.8,4),courtyard_excess=.25,
       centers=dict(BGA=[cx,cy],OPT=[cx,cy]),kicad_version=6,
       process_profile=dict(source='参考工艺：铜径为球径 80%，阻焊每侧 +0.0508 mm；非厂家推荐值',status='review_required'))
+    spec = apply_ball_size_copper(spec)
     if height:
         spec.update({k:height[k] for k in ('height_min','height_nominal','height_max')})
         spec['height_source']=f"规格书 p{height['page']} · Package Height C · max"
@@ -523,7 +525,23 @@ def check(project):
     return spec
 
 
+def apply_ball_size_copper(spec):
+    if spec.get('name') not in BALL_SIZE_COPPER or 'ball_dia' not in spec:
+        return spec
+    spec = dict(spec, pad_dia=spec['ball_dia'])
+    source = (f"用户指定铜 PAD 与焊球直径 1:1（Ø{spec['ball_dia']:g} mm），"
+              f"阻焊每侧外扩 {spec['mask_margin']:g} mm，锡膏 Ø{spec['paste_dia']:g} mm。")
+    previous = (spec.get('process_profile') or {}).get('source')
+    old_sc835hai_note = '铜和锡膏直径 0.24 mm，阻焊每侧扩展 0.0508 mm，均为参考工艺。'
+    notes = [note for note in spec.get('notes', [])
+             if note not in (previous, old_sc835hai_note)]
+    spec.update(process_profile=dict(source=source, status='user_selected'),
+                notes=[*notes, source])
+    return spec
+
+
 def prepare_build_spec(spec):
+    spec = apply_ball_size_copper(spec)
     if spec.get('kind') == 'pth_connector':
         from connector_profile import with_pad_corner_radius
         return with_pad_corner_radius(spec)

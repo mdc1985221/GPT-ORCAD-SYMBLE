@@ -8,6 +8,18 @@ import web_app
 
 
 class WebProgressTests(unittest.TestCase):
+    def test_new_project_keeps_saved_draft_after_restart(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(web_app, 'STATE', Path(folder)):
+            workspace = web_app.Workspace()
+            with self.assertRaisesRegex(ValueError, '暂无已保存'):
+                workspace.action({'action': 'resume'})
+            before = workspace.action({'action': 'demo'})['project']
+            self.assertTrue(before['pins'])
+            self.assertFalse(workspace.action({'action': 'new'})['project']['pins'])
+            restarted = web_app.Workspace()
+            after = restarted.action({'action': 'resume'})['project']
+            self.assertEqual(after['pins'], before['pins'])
+
     def test_pdf_package_choice_reuses_upload_and_filters_pins(self):
         import fitz
 

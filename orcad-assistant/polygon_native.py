@@ -231,6 +231,8 @@ def finish(spec,out,progress,executable):
     assets=[p for p in adir.iterdir() if p.name.lower() in names]
     split_windows = [len(p['paste']) for p in spec['pads'] if len(p['paste']) > 1]
     report=dict(status='PASS',revision=1,kind='polygon_smd',pins=len(spec['pads']),layer_records=3*len(spec['pads'])-len(split_windows)+sum(split_windows),units='millimeters',checks=['independent DRA polygon vertex readback','per-pin copper/mask/paste contour Hausdorff and area','physical mm/mil PSM import'],imports=checks,assets=[p.name for p in assets],file_hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in assets},limitation='Manufacturer reference land/stencil examples; no target-project DRC or manufacturing acceptance')
+    if (spec.get('standard_recipe') or {}).get('land_is_preset'):
+        report['limitation'] = 'PCB land and stencil process presets; target-project DRC and assembly acceptance pending'
     if split_windows:
         report['paste_windows'] = sum(split_windows)
         report['checks'].append('package-level paste windows after DRA and PSM readback; empty padstack paste')

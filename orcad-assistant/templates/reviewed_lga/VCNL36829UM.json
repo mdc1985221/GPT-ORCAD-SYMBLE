@@ -1,0 +1,748 @@
+{
+  "version": 1,
+  "device": "VCNL36829UM",
+  "footprint": "VCNL36829UM_LGA6_1X1P6_P056",
+  "manufacturer": "Vishay",
+  "profile": "simple",
+  "pitch": 30,
+  "expected_count": 6,
+  "pins": [
+    {
+      "id": "1",
+      "name": "INT",
+      "type": "OUT",
+      "side": "RIGHT",
+      "group": "INT",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "2",
+      "name": "VDD",
+      "type": "PWR",
+      "side": "LEFT",
+      "group": "VDD",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "3",
+      "name": "GND",
+      "type": "GND",
+      "side": "LEFT",
+      "group": "GND",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "4",
+      "name": "VCSELA",
+      "type": "PWR",
+      "side": "LEFT",
+      "group": "VCSELA",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "5",
+      "name": "SCL",
+      "type": "IO",
+      "side": "RIGHT",
+      "group": "SCL",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "6",
+      "name": "SDA",
+      "type": "IO",
+      "side": "RIGHT",
+      "group": "SDA",
+      "part": "A",
+      "page": 2,
+      "source": "Datasheet pin table"
+    }
+  ],
+  "parts": {
+    "A": "Main"
+  },
+  "references": [],
+  "symbol_pin_length": 30,
+  "symbol_layout": {
+    "frame": [
+      200,
+      170
+    ],
+    "pins": {
+      "1": {
+        "side": "RIGHT",
+        "offset": 130
+      },
+      "2": {
+        "side": "LEFT",
+        "offset": 40
+      },
+      "3": {
+        "side": "LEFT",
+        "offset": 130
+      },
+      "4": {
+        "side": "LEFT",
+        "offset": 80
+      },
+      "5": {
+        "side": "RIGHT",
+        "offset": 60
+      },
+      "6": {
+        "side": "RIGHT",
+        "offset": 100
+      }
+    }
+  },
+  "notes": [
+    "Fig. 17 copper: X=±0.305 mm, Y=0/±0.560 mm, 0.340 × 0.430 mm lands. Fig. 16 mechanical terminals are 0.240 × 0.330 mm at the same centres.",
+    "Pin 5 SCL and pin 6 SDA are labels for the default 0x60 application. Swap at board level per Table 1 to select 0x51.",
+    "Fig. 16 PD1/PD3/PD2 centres at X=-0.12/0/+0.12 mm and Y=+0.32 mm; VCSEL centre (0,-0.53). Opening size, band width, clear mold construction, and terminal chamfer size are appearance approximations.",
+    "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+  ],
+  "pcb": {
+    "spec": {
+      "kind": "polygon_smd",
+      "family": "standard_smd",
+      "revision": 1,
+      "name": "VCNL36829UM_LGA6_1X1P6_P056",
+      "device": "VCNL36829UM",
+      "package_label": "LGA-6",
+      "body": [
+        1,
+        1.6
+      ],
+      "body_max": [
+        1.1,
+        1.7
+      ],
+      "height_min": 0.275,
+      "height_nominal": 0.35,
+      "height_max": 0.425,
+      "courtyard_excess": 0.25,
+      "isolated_board_check": true,
+      "pads": [
+        {
+          "id": "1",
+          "xy": [
+            -0.305,
+            0.56
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                -0.475,
+                0.3450000000000001
+              ],
+              [
+                -0.13499999999999998,
+                0.3450000000000001
+              ],
+              [
+                -0.13499999999999998,
+                0.775
+              ],
+              [
+                -0.475,
+                0.775
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.5,
+                0.32
+              ],
+              [
+                -0.5,
+                0.8
+              ],
+              [
+                -0.11,
+                0.8
+              ],
+              [
+                -0.11,
+                0.32
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.46,
+                0.36
+              ],
+              [
+                -0.46,
+                0.76
+              ],
+              [
+                -0.15,
+                0.76
+              ],
+              [
+                -0.15,
+                0.36
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "2",
+          "xy": [
+            -0.305,
+            0
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                -0.475,
+                -0.215
+              ],
+              [
+                -0.13499999999999998,
+                -0.215
+              ],
+              [
+                -0.13499999999999998,
+                0.215
+              ],
+              [
+                -0.475,
+                0.215
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.5,
+                -0.24
+              ],
+              [
+                -0.5,
+                0.24
+              ],
+              [
+                -0.11,
+                0.24
+              ],
+              [
+                -0.11,
+                -0.24
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.46,
+                -0.2
+              ],
+              [
+                -0.46,
+                0.2
+              ],
+              [
+                -0.15,
+                0.2
+              ],
+              [
+                -0.15,
+                -0.2
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "3",
+          "xy": [
+            -0.305,
+            -0.56
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                -0.475,
+                -0.775
+              ],
+              [
+                -0.13499999999999998,
+                -0.775
+              ],
+              [
+                -0.13499999999999998,
+                -0.3450000000000001
+              ],
+              [
+                -0.475,
+                -0.3450000000000001
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.5,
+                -0.8
+              ],
+              [
+                -0.5,
+                -0.32
+              ],
+              [
+                -0.11,
+                -0.32
+              ],
+              [
+                -0.11,
+                -0.8
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.46,
+                -0.76
+              ],
+              [
+                -0.46,
+                -0.36
+              ],
+              [
+                -0.15,
+                -0.36
+              ],
+              [
+                -0.15,
+                -0.76
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "4",
+          "xy": [
+            0.305,
+            -0.56
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                0.13499999999999998,
+                -0.775
+              ],
+              [
+                0.475,
+                -0.775
+              ],
+              [
+                0.475,
+                -0.3450000000000001
+              ],
+              [
+                0.13499999999999998,
+                -0.3450000000000001
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.11,
+                -0.8
+              ],
+              [
+                0.11,
+                -0.32
+              ],
+              [
+                0.5,
+                -0.32
+              ],
+              [
+                0.5,
+                -0.8
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.15,
+                -0.76
+              ],
+              [
+                0.15,
+                -0.36
+              ],
+              [
+                0.46,
+                -0.36
+              ],
+              [
+                0.46,
+                -0.76
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "5",
+          "xy": [
+            0.305,
+            0
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                0.13499999999999998,
+                -0.215
+              ],
+              [
+                0.475,
+                -0.215
+              ],
+              [
+                0.475,
+                0.215
+              ],
+              [
+                0.13499999999999998,
+                0.215
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.11,
+                -0.24
+              ],
+              [
+                0.11,
+                0.24
+              ],
+              [
+                0.5,
+                0.24
+              ],
+              [
+                0.5,
+                -0.24
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.15,
+                -0.2
+              ],
+              [
+                0.15,
+                0.2
+              ],
+              [
+                0.46,
+                0.2
+              ],
+              [
+                0.46,
+                -0.2
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "6",
+          "xy": [
+            0.305,
+            0.56
+          ],
+          "mask_type": "NSMD",
+          "copper": [
+            [
+              [
+                0.13499999999999998,
+                0.3450000000000001
+              ],
+              [
+                0.475,
+                0.3450000000000001
+              ],
+              [
+                0.475,
+                0.775
+              ],
+              [
+                0.13499999999999998,
+                0.775
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.11,
+                0.32
+              ],
+              [
+                0.11,
+                0.8
+              ],
+              [
+                0.5,
+                0.8
+              ],
+              [
+                0.5,
+                0.32
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.15,
+                0.36
+              ],
+              [
+                0.15,
+                0.76
+              ],
+              [
+                0.46,
+                0.76
+              ],
+              [
+                0.46,
+                0.36
+              ]
+            ]
+          ]
+        }
+      ],
+      "silkscreen_segments": [
+        [
+          [
+            -0.48,
+            0.9600000000000001
+          ],
+          [
+            -0.2,
+            0.9600000000000001
+          ]
+        ]
+      ],
+      "source_pdf_sha256": "72ffc3c8ef1fee59b9b9e7779e8736b19bd4f9ee668e594755d9fdf6fca43973",
+      "orientation_confirmed": true,
+      "terminal_profile": {
+        "total_height": 0.35,
+        "standoff": 0,
+        "terminal_thickness": 0.02,
+        "contours": [
+          {
+            "id": "1",
+            "outline": [
+              [
+                -0.425,
+                0.395
+              ],
+              [
+                -0.28500000000000003,
+                0.395
+              ],
+              [
+                -0.185,
+                0.495
+              ],
+              [
+                -0.185,
+                0.7250000000000001
+              ],
+              [
+                -0.425,
+                0.7250000000000001
+              ]
+            ]
+          },
+          {
+            "id": "2",
+            "outline": [
+              [
+                -0.425,
+                -0.165
+              ],
+              [
+                -0.185,
+                -0.165
+              ],
+              [
+                -0.185,
+                0.165
+              ],
+              [
+                -0.425,
+                0.165
+              ]
+            ]
+          },
+          {
+            "id": "3",
+            "outline": [
+              [
+                -0.425,
+                -0.7250000000000001
+              ],
+              [
+                -0.185,
+                -0.7250000000000001
+              ],
+              [
+                -0.185,
+                -0.395
+              ],
+              [
+                -0.425,
+                -0.395
+              ]
+            ]
+          },
+          {
+            "id": "4",
+            "outline": [
+              [
+                0.185,
+                -0.7250000000000001
+              ],
+              [
+                0.425,
+                -0.7250000000000001
+              ],
+              [
+                0.425,
+                -0.395
+              ],
+              [
+                0.185,
+                -0.395
+              ]
+            ]
+          },
+          {
+            "id": "5",
+            "outline": [
+              [
+                0.185,
+                -0.165
+              ],
+              [
+                0.425,
+                -0.165
+              ],
+              [
+                0.425,
+                0.165
+              ],
+              [
+                0.185,
+                0.165
+              ]
+            ]
+          },
+          {
+            "id": "6",
+            "outline": [
+              [
+                0.185,
+                0.395
+              ],
+              [
+                0.425,
+                0.395
+              ],
+              [
+                0.425,
+                0.7250000000000001
+              ],
+              [
+                0.185,
+                0.7250000000000001
+              ]
+            ]
+          }
+        ],
+        "notice": "Optical features follow package drawing; undimensioned appearance details are approximations.",
+        "documented": true,
+        "optical_appearance": "VCNL36829UM"
+      },
+      "dimension_source": "Original PDF p16 mechanical, p17 PCB layout",
+      "sources": [
+        {
+          "page": 2
+        },
+        {
+          "page": 8
+        },
+        {
+          "page": 16
+        },
+        {
+          "page": 17
+        }
+      ],
+      "notes": [
+        "Fig. 17 copper: X=±0.305 mm, Y=0/±0.560 mm, 0.340 × 0.430 mm lands. Fig. 16 mechanical terminals are 0.240 × 0.330 mm at the same centres.",
+        "Pin 5 SCL and pin 6 SDA are labels for the default 0x60 application. Swap at board level per Table 1 to select 0x51.",
+        "Fig. 16 PD1/PD3/PD2 centres at X=-0.12/0/+0.12 mm and Y=+0.32 mm; VCSEL centre (0,-0.53). Opening size, band width, clear mold construction, and terminal chamfer size are appearance approximations.",
+        "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+      ],
+      "manufacturer": "Vishay"
+    },
+    "confirmed": true,
+    "needs": [],
+    "sources": [
+      {
+        "page": 2
+      },
+      {
+        "page": 8
+      },
+      {
+        "page": 16
+      },
+      {
+        "page": 17
+      }
+    ],
+    "notes": [
+      "Fig. 17 copper: X=±0.305 mm, Y=0/±0.560 mm, 0.340 × 0.430 mm lands. Fig. 16 mechanical terminals are 0.240 × 0.330 mm at the same centres.",
+      "Pin 5 SCL and pin 6 SDA are labels for the default 0x60 application. Swap at board level per Table 1 to select 0x51.",
+      "Fig. 16 PD1/PD3/PD2 centres at X=-0.12/0/+0.12 mm and Y=+0.32 mm; VCSEL centre (0,-0.53). Opening size, band width, clear mold construction, and terminal chamfer size are appearance approximations.",
+      "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+    ],
+    "review_method": "manual"
+  },
+  "selected_package": "LGA6",
+  "library_category": "ic-sensor"
+}

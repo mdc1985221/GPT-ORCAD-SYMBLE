@@ -14,6 +14,13 @@ class Doc(list):
     def __exit__(self,*args):pass
 
 class PCBWorkflowTests(unittest.TestCase):
+    def test_unreviewed_lga_requests_flat_lands_not_balls(self):
+        with patch('fitz.open', return_value=Doc([Page('Package type: OLGA6')])):
+            result = pcb.inspect_pdf('unreviewed.pdf', [])
+        self.assertIsNone(result['spec'])
+        self.assertIn('平面焊盘', result['needs'][0])
+        self.assertNotIn('Ball Diameter', ' '.join(result['needs']))
+
     def setUp(self):
         self.pins=[dict(id=r+str(c)) for r in 'ABCDE' for c in range(1,8)]
         self.text='GC4693\nMillimeters\nTop View(Bumps Down)\n'+ '\n'.join(

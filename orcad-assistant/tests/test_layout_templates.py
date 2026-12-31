@@ -18,6 +18,14 @@ class LayoutTemplateTests(unittest.TestCase):
   p=self.project();p['profile']='generic';c.auto_layout(p)
   self.assertEqual(c.effective_profile(p),'generic');self.assertEqual(next(q['side'] for q in p['pins'] if q['name']=='BP5'),'RIGHT')
   p['profile']='sensor';c.auto_layout(p);self.assertEqual(next(q['side'] for q in p['pins'] if q['name']=='SW'),'LEFT')
+ def test_switching_regulator_aliases_choose_power_template(self):
+  p=self.project();p.update(device='TEST_REGULATOR',footprint='SOT23')
+  release={'VIN':'IN','SW':'LX','FB':'VSENSE'}
+  for pin in p['pins']:
+   pin['name']=release.get(pin['name'],pin['name'])
+  c.auto_layout(p)
+  self.assertEqual(c.effective_profile(p),'power')
+  self.assertEqual({q['side'] for q in p['pins'] if q['name'] in ('LX','VSENSE')},{'RIGHT'})
  def test_sensor_recommendation_preserves_original_mipi_rules(self):
   p=self.project();p.update(device='GC5613',footprint='CSP43');p['pins']=[dict(id='A1',name='MCP',type='OUT',part='A')]
   c.auto_layout(p);self.assertEqual(c.effective_profile(p),'sensor');self.assertEqual(p['pins'][0]['side'],'RIGHT')
@@ -28,3 +36,21 @@ class LayoutTemplateTests(unittest.TestCase):
     f=Path(folder)/'p.json';c.atomic_json(f,p);self.assertEqual(c.load_project(f)['profile'],profile)
   p=self.project();p['profile']='invalid'
   with self.assertRaises(ValueError):c.auto_layout(p)
+ def test_spi_flash_aliases_keep_reference_order_and_grid(self):
+  p=c.new_project();p.update(device='GD25Q128ESIGR',footprint='WSON8')
+  names=['CS#','SO/SIO1','WP#/SIO2','VSS','SI/SIO0','SCLK','HOLD#/SIO3','VCC','VSS_EPAD']
+  p['pins']=[dict(id=str(i),name=name,type='IO',side='',group='',part='A') for i,name in enumerate(names,1)]
+  c.auto_layout(p)
+  self.assertEqual(c.effective_profile(p),'flash')
+  self.assertEqual([pin['id'] for pin in p['pins'] if pin['side']=='LEFT'],list('12349'))
+  self.assertEqual([pin['id'] for pin in p['pins'] if pin['side']=='RIGHT'],list('8765'))
+  cfg,pins=c.layout(p,c.DEFAULT_ENV)
+  points={pin[0]:pin for pin in pins}
+  self.assertEqual(points['1'][4],points['8'][4])
+  self.assertTrue(all(value%10==0 for pin in pins for value in pin[3:]))
+  p['footprint']='SO8'
+  p['pins']=[pin for pin in p['pins'] if pin['id']!='9']
+  c.auto_layout(p)
+  self.assertEqual([pin['id'] for pin in p['pins'] if pin['side']=='LEFT'],list('1234'))
+  self.assertEqual([pin['id'] for pin in p['pins'] if pin['side']=='RIGHT'],list('8765'))
+  self.assertEqual(len(c.layout(p,c.DEFAULT_ENV)[1]),8)

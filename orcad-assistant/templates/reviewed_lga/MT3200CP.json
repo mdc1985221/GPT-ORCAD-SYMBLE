@@ -1,0 +1,760 @@
+{
+  "version": 1,
+  "device": "MT3200CP",
+  "footprint": "MT3200CP_OLGA6_1X2_P0725",
+  "manufacturer": "Maxic",
+  "profile": "simple",
+  "pitch": 30,
+  "expected_count": 6,
+  "pins": [
+    {
+      "id": "1",
+      "name": "INT",
+      "type": "IO",
+      "side": "RIGHT",
+      "group": "INT",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "2",
+      "name": "VDD",
+      "type": "PWR",
+      "side": "LEFT",
+      "group": "VDD",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "3",
+      "name": "GND",
+      "type": "GND",
+      "side": "LEFT",
+      "group": "GND",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "4",
+      "name": "SCL",
+      "type": "IN",
+      "side": "RIGHT",
+      "group": "SCL",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "5",
+      "name": "SDA",
+      "type": "IO",
+      "side": "RIGHT",
+      "group": "SDA",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    },
+    {
+      "id": "6",
+      "name": "VSYNC",
+      "type": "IO",
+      "side": "RIGHT",
+      "group": "VSYNC",
+      "part": "A",
+      "page": 7,
+      "source": "Datasheet pin table"
+    }
+  ],
+  "parts": {
+    "A": "Main"
+  },
+  "references": [],
+  "symbol_pin_length": 30,
+  "symbol_layout": {
+    "frame": [
+      200,
+      170
+    ],
+    "pins": {
+      "1": {
+        "side": "RIGHT",
+        "offset": 40
+      },
+      "2": {
+        "side": "LEFT",
+        "offset": 50
+      },
+      "3": {
+        "side": "LEFT",
+        "offset": 110
+      },
+      "4": {
+        "side": "RIGHT",
+        "offset": 130
+      },
+      "5": {
+        "side": "RIGHT",
+        "offset": 100
+      },
+      "6": {
+        "side": "RIGHT",
+        "offset": 70
+      }
+    }
+  },
+  "notes": [
+    "p29 gives one dashed footprint outline, including C0.07 on pin 1. Use it as the solder-mask opening, with 0.025 mm/edge copper allowance (SMD assumption).",
+    "p27 gives 0.200 mm lower and 0.300 mm upper body layers; optical outlines and six top squares are undimensioned appearance approximations.",
+    "INT includes test-mode I/O; VSYNC has a sync input and open-drain I/O function.",
+    "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+  ],
+  "pcb": {
+    "spec": {
+      "kind": "polygon_smd",
+      "family": "standard_smd",
+      "revision": 1,
+      "name": "MT3200CP_OLGA6_1X2_P0725",
+      "device": "MT3200CP",
+      "package_label": "OLGA-6",
+      "body": [
+        1,
+        2
+      ],
+      "body_max": [
+        1.075,
+        2.075
+      ],
+      "height_min": 0.425,
+      "height_nominal": 0.5,
+      "height_max": 0.575,
+      "courtyard_excess": 0.25,
+      "isolated_board_check": true,
+      "pads": [
+        {
+          "id": "1",
+          "xy": [
+            -0.3,
+            0.725
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                -0.45,
+                0.5
+              ],
+              [
+                -0.45,
+                0.95
+              ],
+              [
+                -0.15,
+                0.95
+              ],
+              [
+                -0.15,
+                0.584645
+              ],
+              [
+                -0.234645,
+                0.5
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.425,
+                0.5249999999999999
+              ],
+              [
+                -0.245,
+                0.5249999999999999
+              ],
+              [
+                -0.175,
+                0.595
+              ],
+              [
+                -0.175,
+                0.925
+              ],
+              [
+                -0.425,
+                0.925
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.41,
+                0.54
+              ],
+              [
+                -0.41,
+                0.91
+              ],
+              [
+                -0.19,
+                0.91
+              ],
+              [
+                -0.19,
+                0.601213
+              ],
+              [
+                -0.251213,
+                0.54
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "2",
+          "xy": [
+            -0.3,
+            0
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                -0.45,
+                -0.225
+              ],
+              [
+                -0.45,
+                0.225
+              ],
+              [
+                -0.15,
+                0.225
+              ],
+              [
+                -0.15,
+                -0.225
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.425,
+                -0.2
+              ],
+              [
+                -0.175,
+                -0.2
+              ],
+              [
+                -0.175,
+                0.2
+              ],
+              [
+                -0.425,
+                0.2
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.41,
+                -0.185
+              ],
+              [
+                -0.41,
+                0.185
+              ],
+              [
+                -0.19,
+                0.185
+              ],
+              [
+                -0.19,
+                -0.185
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "3",
+          "xy": [
+            -0.3,
+            -0.725
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                -0.45,
+                -0.95
+              ],
+              [
+                -0.45,
+                -0.5
+              ],
+              [
+                -0.15,
+                -0.5
+              ],
+              [
+                -0.15,
+                -0.95
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                -0.425,
+                -0.925
+              ],
+              [
+                -0.175,
+                -0.925
+              ],
+              [
+                -0.175,
+                -0.5249999999999999
+              ],
+              [
+                -0.425,
+                -0.5249999999999999
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                -0.41,
+                -0.91
+              ],
+              [
+                -0.41,
+                -0.54
+              ],
+              [
+                -0.19,
+                -0.54
+              ],
+              [
+                -0.19,
+                -0.91
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "4",
+          "xy": [
+            0.3,
+            -0.725
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                0.15,
+                -0.95
+              ],
+              [
+                0.15,
+                -0.5
+              ],
+              [
+                0.45,
+                -0.5
+              ],
+              [
+                0.45,
+                -0.95
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.175,
+                -0.925
+              ],
+              [
+                0.425,
+                -0.925
+              ],
+              [
+                0.425,
+                -0.5249999999999999
+              ],
+              [
+                0.175,
+                -0.5249999999999999
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.19,
+                -0.91
+              ],
+              [
+                0.19,
+                -0.54
+              ],
+              [
+                0.41,
+                -0.54
+              ],
+              [
+                0.41,
+                -0.91
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "5",
+          "xy": [
+            0.3,
+            0
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                0.15,
+                -0.225
+              ],
+              [
+                0.15,
+                0.225
+              ],
+              [
+                0.45,
+                0.225
+              ],
+              [
+                0.45,
+                -0.225
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.175,
+                -0.2
+              ],
+              [
+                0.425,
+                -0.2
+              ],
+              [
+                0.425,
+                0.2
+              ],
+              [
+                0.175,
+                0.2
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.19,
+                -0.185
+              ],
+              [
+                0.19,
+                0.185
+              ],
+              [
+                0.41,
+                0.185
+              ],
+              [
+                0.41,
+                -0.185
+              ]
+            ]
+          ]
+        },
+        {
+          "id": "6",
+          "xy": [
+            0.3,
+            0.725
+          ],
+          "mask_type": "SMD",
+          "copper": [
+            [
+              [
+                0.15,
+                0.5
+              ],
+              [
+                0.15,
+                0.95
+              ],
+              [
+                0.45,
+                0.95
+              ],
+              [
+                0.45,
+                0.5
+              ]
+            ]
+          ],
+          "mask": [
+            [
+              [
+                0.175,
+                0.5249999999999999
+              ],
+              [
+                0.425,
+                0.5249999999999999
+              ],
+              [
+                0.425,
+                0.925
+              ],
+              [
+                0.175,
+                0.925
+              ]
+            ]
+          ],
+          "paste": [
+            [
+              [
+                0.19,
+                0.54
+              ],
+              [
+                0.19,
+                0.91
+              ],
+              [
+                0.41,
+                0.91
+              ],
+              [
+                0.41,
+                0.54
+              ]
+            ]
+          ]
+        }
+      ],
+      "silkscreen_segments": [
+        [
+          [
+            -0.48,
+            1.16
+          ],
+          [
+            -0.2,
+            1.16
+          ]
+        ]
+      ],
+      "source_pdf_sha256": "04a1745200bf5718b29e3a454d8658ef30ca59b381faee742894a4e56cd339aa",
+      "orientation_confirmed": true,
+      "terminal_profile": {
+        "total_height": 0.5,
+        "standoff": 0,
+        "terminal_thickness": 0.02,
+        "contours": [
+          {
+            "id": "1",
+            "outline": [
+              [
+                -0.425,
+                0.5249999999999999
+              ],
+              [
+                -0.245,
+                0.5249999999999999
+              ],
+              [
+                -0.175,
+                0.595
+              ],
+              [
+                -0.175,
+                0.925
+              ],
+              [
+                -0.425,
+                0.925
+              ]
+            ]
+          },
+          {
+            "id": "2",
+            "outline": [
+              [
+                -0.425,
+                -0.2
+              ],
+              [
+                -0.175,
+                -0.2
+              ],
+              [
+                -0.175,
+                0.2
+              ],
+              [
+                -0.425,
+                0.2
+              ]
+            ]
+          },
+          {
+            "id": "3",
+            "outline": [
+              [
+                -0.425,
+                -0.925
+              ],
+              [
+                -0.175,
+                -0.925
+              ],
+              [
+                -0.175,
+                -0.5249999999999999
+              ],
+              [
+                -0.425,
+                -0.5249999999999999
+              ]
+            ]
+          },
+          {
+            "id": "4",
+            "outline": [
+              [
+                0.175,
+                -0.925
+              ],
+              [
+                0.425,
+                -0.925
+              ],
+              [
+                0.425,
+                -0.5249999999999999
+              ],
+              [
+                0.175,
+                -0.5249999999999999
+              ]
+            ]
+          },
+          {
+            "id": "5",
+            "outline": [
+              [
+                0.175,
+                -0.2
+              ],
+              [
+                0.425,
+                -0.2
+              ],
+              [
+                0.425,
+                0.2
+              ],
+              [
+                0.175,
+                0.2
+              ]
+            ]
+          },
+          {
+            "id": "6",
+            "outline": [
+              [
+                0.175,
+                0.5249999999999999
+              ],
+              [
+                0.425,
+                0.5249999999999999
+              ],
+              [
+                0.425,
+                0.925
+              ],
+              [
+                0.175,
+                0.925
+              ]
+            ]
+          }
+        ],
+        "notice": "Optical features follow package drawing; undimensioned appearance details are approximations.",
+        "documented": true,
+        "optical_appearance": "MT3200CP"
+      },
+      "dimension_source": "Original PDF p27 mechanical, p29 PCB layout",
+      "sources": [
+        {
+          "page": 5
+        },
+        {
+          "page": 7
+        },
+        {
+          "page": 27
+        },
+        {
+          "page": 29
+        }
+      ],
+      "notes": [
+        "p29 gives one dashed footprint outline, including C0.07 on pin 1. Use it as the solder-mask opening, with 0.025 mm/edge copper allowance (SMD assumption).",
+        "p27 gives 0.200 mm lower and 0.300 mm upper body layers; optical outlines and six top squares are undimensioned appearance approximations.",
+        "INT includes test-mode I/O; VSYNC has a sync input and open-drain I/O function.",
+        "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+      ],
+      "manufacturer": "Maxic"
+    },
+    "confirmed": true,
+    "needs": [],
+    "sources": [
+      {
+        "page": 5
+      },
+      {
+        "page": 7
+      },
+      {
+        "page": 27
+      },
+      {
+        "page": 29
+      }
+    ],
+    "notes": [
+      "p29 gives one dashed footprint outline, including C0.07 on pin 1. Use it as the solder-mask opening, with 0.025 mm/edge copper allowance (SMD assumption).",
+      "p27 gives 0.200 mm lower and 0.300 mm upper body layers; optical outlines and six top squares are undimensioned appearance approximations.",
+      "INT includes test-mode I/O; VSYNC has a sync input and open-drain I/O function.",
+      "Paste opening inset 0.015 mm/edge; VCNL mask expansion 0.025 mm/edge; courtyard allowance 0.25 mm. These are process assumptions."
+    ],
+    "review_method": "manual"
+  },
+  "selected_package": "OLGA6",
+  "library_category": "ic-sensor"
+}

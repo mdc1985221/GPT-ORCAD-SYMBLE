@@ -5,6 +5,59 @@ STM32_SHA256 = '0596dd57693c93d214c9cb69186429883c853bad8650926def57c1ed3cdf2e9f
 TPS548D22_SHA256 = '23a8bbb33834dd137a48f056a25fcfef07e96c3472f263d032c5992eb606a09f'
 TP4056_SHA256 = '10cf357f93b118dfc2154080f76f2440516f7b1881821dbbebfaf6b70338e4bf'
 AMS1117_SHA256 = '189a2651878a87d590b768eaa9b44217a3fdf460352ce6ecaff127221282a3f0'
+ULN2803AT_SHA256 = 'bc4fdcf88f72c131febfb6a85970c3d29f97f85899c134faa7edd9fdaa61c793'
+TPOWER_TP4056_SHA256 = '21da38db9ab8233cf6485296f4bc4b18cc1041934a4cd65079e3e7e63bdb8e19'
+
+IMPORT_REQUIREMENTS = {
+    ULN2803AT_SHA256: dict(device='ULN2803AT', package='TSSOP-20', order_page=11, pin_page=2,
+                           ids=frozenset(str(number) for number in range(1, 21))),
+    TPOWER_TP4056_SHA256: dict(device='TP4056', package='SOP8-PP', order_page=2, pin_page=2,
+                              unresolved='TPOWER TP4056 V1.3 第 7 页画有底部散热焊盘。'
+                              '请按同厂家资料核对散热焊盘的电气归属。'),
+}
+
+
+def lock_import_package(digest, selected=None):
+    rule = IMPORT_REQUIREMENTS.get(digest)
+    if not rule:
+        return selected
+    package = rule['package']
+    if selected and ''.join(c for c in selected.upper() if c.isalnum()) not in {
+            ''.join(c for c in value.upper() if c.isalnum())
+            for value in (package, rule['device'] + package, rule['device'])}:
+        raise ValueError(f"{rule['device']} 第 {rule['order_page']} 页订购表对应 {package}。"
+                         '请使用该封装，或导入实际订货型号的规格书。')
+    return package
+
+
+def import_findings(project):
+    """Recheck evidence on every build, including previously saved PDF drafts."""
+    identifiers = {pin['id'] for pin in project['pins']}
+    for source in project.get('sources', []):
+        digest = source.get('sha256')
+        rule = IMPORT_REQUIREMENTS.get(digest)
+        if not rule:
+            continue
+        if rule.get('ids') and identifiers != rule['ids']:
+            yield digest, (f"{rule['device']} 第 {rule['order_page']} 页订购表对应 {rule['package']}。"
+                           f"第 {rule['pin_page']} 页要求完整的 1–20 脚，请按该封装重新提取。"), True
+        if rule.get('ids') and identifiers == rule['ids']:
+            nc = {pin['id'] for pin in project['pins'] if pin['type'] == 'NC'}
+            selected = project.get('selected_package')
+            try:
+                lock_import_package(digest, selected)
+            except ValueError as exc:
+                yield digest, str(exc), True
+            else:
+                if nc != {'10', '11'}:
+                    yield digest, 'ULN2803AT 的 TSSOP-20 只有 10、11 脚为 NC。请对照第 2 页修正。', True
+        if rule.get('unresolved'):
+            ep = next((pin for pin in project['pins']
+                       if pin['id'] in ('EP', 'EPAD', 'PAD', '9')), None)
+            if ep is None:
+                yield digest, rule['unresolved'] + '核对后可通过补录 CSV 加入对应脚号。', True
+            else:
+                yield f"{digest}:{ep['id']}:{ep['name']}:{ep['type']}", rule['unresolved'], False
 
 
 def result(path, device, footprint, records, sources, *, spec=None, notes=(), needs=()):
@@ -120,6 +173,20 @@ def tps548d22(path):
 
 
 def profile(path, digest, package):
+    if digest == ULN2803AT_SHA256:
+        lock_import_package(digest, package)
+        records = [(n, f'{n}B', 'IN', 2) for n in range(1, 9)]
+        records += [(n, f'{n - 12}C', 'OUT', 2) for n in range(13, 21)]
+        records += [(9, 'GND', 'GND', 2), (10, 'NC', 'NC', 2),
+                    (11, 'NC', 'NC', 2), (12, 'COM', 'PASS', 2)]
+        reviewed = result(path, 'ULN2803AT', 'ULN2803AT_TSSOP20', records,
+                          [dict(page=11, field='订购型号', text='UMW ULN2803AT → TSSOP-20'),
+                           dict(page=2, field='引脚表', text='TSSOP-20，10/11 为 NC'),
+                           dict(page=10, field='封装外形', text='TSSOP-20 机械图')],
+                          needs=['核对第 10 页机械图及 TSSOP-20 板端推荐焊盘。'])
+        for pin in reviewed['pins']:
+            pin['side'] = {'IN': 'LEFT', 'OUT': 'RIGHT', 'PASS': 'TOP'}.get(pin['type'], 'BOT')
+        return reviewed
     if digest == '22d204da3174d3ebe8bc299e7993c140903591e67e633723d2baf931c14948c5':
         names = 'SCL CS7 CS2 VCC CS6 SDA GND GND GND CS0 INTN CS5 CS4 CS3 CS1'.split()
         kinds = {'SCL': 'IN', 'VCC': 'PWR', 'GND': 'GND', 'INTN': 'OUT'}

@@ -8,6 +8,10 @@ BASE=Path(__file__).parent
 GULLWING_APPEARANCE = {
     'SOT23_3_CASE318': dict(seating_length=.20, inner_radius=.08, draft_deg=8, top_setback=.025),
     'SOIC8_D0008A': dict(seating_length=.35, inner_radius=.10, draft_deg=9, top_setback=.075),
+    'SOIC16_RW16': dict(seating_length=.60, inner_radius=.12, draft_deg=8, top_setback=.075),
+    'SOT23_6_SY8703': dict(seating_length=.38, inner_radius=.04, draft_deg=8, top_setback=.045),
+    'SOT23_5_ETA3418': dict(seating_length=.35, inner_radius=.04, draft_deg=8, top_setback=.045),
+    'SOP8_CJQ4459A': dict(seating_length=.45, inner_radius=.08, draft_deg=8, top_setback=.075),
 }
 
 # The dimension letters are tied to this drawing revision. Other inductor
@@ -77,7 +81,9 @@ def shc1040_recipe():
 def reviewed_pdf_candidates(path):
     """Return every reviewed recipe for this exact PDF content; never use its filename."""
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    return [recipe for recipe in [shc1040_recipe(), *catalog()]
+    reviewed = [json.loads((BASE / 'templates/standard_smd' / name).read_text(encoding='utf8'))
+                for name in ('adum3160.json', 'sy8703abc.json', 'eta3418s2f.json', 'cjq4459a.json')]
+    return [recipe for recipe in [shc1040_recipe(), *reviewed, *catalog()]
             if recipe['source'].get('sha256') == digest]
 
 
@@ -86,7 +92,9 @@ def reviewed_pdf_project(path, selector=None):
     path = Path(path)
     candidates = reviewed_pdf_candidates(path)
     if not candidates:
-        return None
+        from reviewed_lga import project as reviewed_lga_project
+        from sc465sl import project as sc465sl_project
+        return reviewed_lga_project(path, selector) or sc465sl_project(path, selector)
     selected = candidates
     if selector:
         wanted = str(selector).strip().casefold()
@@ -97,7 +105,8 @@ def reviewed_pdf_project(path, selector=None):
         }]
     names = ', '.join(recipe['device'] for recipe in candidates)
     # A family datasheet may include other orderable parts outside our catalog.
-    if len(selected) != 1 or (not selector and selected[0]['style'] == 'gullwing'):
+    if len(selected) != 1 or (not selector and selected[0]['style'] == 'gullwing'
+                              and not selected[0].get('single_package_pdf')):
         if selector and not selected:
             raise ValueError('所选模板与已核对 PDF 不匹配。候选：'+names)
         from assistant_core import PackageSelectionRequired
@@ -238,9 +247,12 @@ def gullwing_specification(recipe, source, name):
     notes = [recipe['notes'], '阻焊每侧扩 0.05 mm，丝印及装配边界为工具预设。']
     ref_y = round(max(v[1] for pad in pads for v in pad['mask'][0]) + .83, 4)
     citation = recipe['source']
+    land_is_preset = recipe.get('land_is_preset', False)
     sources = [
         dict(page=citation['mechanical_page'], field='mechanical', text=recipe['notes']),
-        dict(page=citation['land_page'], field='copper', text=f'{width} × {height} mm, R{radius} mm'),
+        dict(page=citation['land_page'], field='copper',
+             text=f'{width} × {height} mm, R{radius} mm' +
+             ('（工艺预设，非规格书推荐值）' if land_is_preset else '')),
     ]
     if 'stencil_page' in citation:
         sources.append(dict(page=citation['stencil_page'], field='paste',
@@ -248,10 +260,11 @@ def gullwing_specification(recipe, source, name):
     else:
         notes.append('无器件专属锡膏开口尺寸，本模板每边内缩 0.03 mm。')
     if radius:
-        notes.append('R0.05 圆角用每象限六段折线表示，最大弦高偏差约 0.00043 mm。')
+        notes.append(f'R{radius:g} mm 圆角用每象限六段折线表示。')
     evidence = [
-        dict(kind='datasheet', field='pad.copper', value=[width, height],
-             unit='mm', page=citation['land_page'], source=citation['file']),
+        dict(kind='preset' if land_is_preset else 'datasheet', field='pad.copper',
+             value=[width, height], unit='mm', page=citation['land_page'],
+             source='tool process preset' if land_is_preset else citation['file']),
         dict(kind='preset', field='mask.expansion_per_side', value=expansion,
              unit='mm', source='tool process preset'),
     ]
@@ -378,7 +391,7 @@ def project(recipe,spec):
         p['symbol_layout'] = dict(frame=recipe['frame'], pins={
             number: dict(side=side, offset=offset) for number, _, _, side, offset in recipe['pins']
         })
-        if recipe['category'] == 'transistor':
+        if recipe['package'] == 'SOT23_3_CASE318':
             # NPN emitter arrow points away from the base. Pin names stay visible.
             p['symbol_graphics'] = dict(frame_visible=False, designator='Q', type='transistor',
                 segments=[[0,100,72,100],[72,62,72,138],[72,82,110,46],[110,46,110,0],

@@ -1,5 +1,13 @@
 # symble-foot print-auto · 器件符号与 PCB 封装助手
 
+## Windows 桌面版和器件库升级
+
+从旧版升级时用 `--workspace` 指向原工作区，避免在新安装目录打开空库。详见 [构建、运行和环境说明](exe-packaging/windows/README_CN.md)。请勿提交个人工作区、原始规格书或 API 配置。
+
+器件库可按型号、厂家、封装、脚数和 PDF 名联合筛选，支持“缺资料”“缺文件”。默认折叠旧版本，可切换全部版本。目录文件是数据源，SQLite 列表缓存可重建。缓存无法恢复原本缺失的设计文件，仍需单独备份原始资料。
+
+开发者可运行 `python -m unittest discover -s orcad-assistant/tests` 和 `node orcad-assistant/tests/test_library_dedup.cjs`。可选 Rust 优选模块见 `orcad-assistant/native/catalog`，默认使用现有 Python 和网页流程。
+
 ## 反馈与贡献
 
 遇到规格书提取或生成问题，或想分享一套验证过的建库规则，可通过 GitHub 表单提交。代码、模板和回归测试可用 Pull Request 提交。[提交反馈](https://github.com/mdc1985221/GPT-ORCAD-SYMBLE/issues/new/choose) · [贡献指南](CONTRIBUTING.md)

@@ -1,0 +1,215 @@
+{
+  "device": "ADUM3160BRWZ-RL",
+  "footprint": "ADUM3160_SOIC16_RW16",
+  "package": "SOIC16_RW16",
+  "package_label": "SOIC_W-16 (RW-16)",
+  "category": "ic-interface",
+  "manufacturer": "Analog Devices",
+  "style": "gullwing",
+  "single_package_pdf": true,
+  "land_is_preset": true,
+  "body": [
+    7.5,
+    10.3
+  ],
+  "body_max": [
+    7.6,
+    10.5
+  ],
+  "model_height": 2.5,
+  "height_min": 2.35,
+  "height_max": 2.65,
+  "height_selection": "documented_range_midpoint",
+  "terminal": {
+    "axis": "x",
+    "overall": 10.325,
+    "width": 0.41,
+    "thickness": 0.265,
+    "foot_length": 0.6,
+    "standoff": 0.2
+  },
+  "land": {
+    "size": [
+      1.65,
+      0.65
+    ],
+    "radius": 0.0254,
+    "mask_expansion": 0.05,
+    "paste_inset": 0.03,
+    "rows": [
+      {
+        "pins": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8"
+        ],
+        "across": -4.85,
+        "along": [
+          4.445,
+          3.175,
+          1.905,
+          0.635,
+          -0.635,
+          -1.905,
+          -3.175,
+          -4.445
+        ]
+      },
+      {
+        "pins": [
+          "16",
+          "15",
+          "14",
+          "13",
+          "12",
+          "11",
+          "10",
+          "9"
+        ],
+        "across": 4.85,
+        "along": [
+          4.445,
+          3.175,
+          1.905,
+          0.635,
+          -0.635,
+          -1.905,
+          -3.175,
+          -4.445
+        ]
+      }
+    ]
+  },
+  "source": {
+    "file": "ADUM3160_RevC_ZH.pdf",
+    "sha256": "a874ef351672dd27e0a79ef24db5e25bc43d14f9f75a2219b38b8dfa0d2f0f06",
+    "pin_page": 7,
+    "mechanical_page": 13,
+    "land_page": null
+  },
+  "pins": [
+    [
+      "1",
+      "VBUS1",
+      "PWR",
+      "LEFT",
+      30
+    ],
+    [
+      "2",
+      "GND1",
+      "GND",
+      "LEFT",
+      60
+    ],
+    [
+      "3",
+      "VDD1",
+      "PWR",
+      "LEFT",
+      90
+    ],
+    [
+      "4",
+      "PDEN",
+      "IN",
+      "LEFT",
+      120
+    ],
+    [
+      "5",
+      "SPU",
+      "IN",
+      "LEFT",
+      150
+    ],
+    [
+      "6",
+      "UD-",
+      "IO",
+      "LEFT",
+      180
+    ],
+    [
+      "7",
+      "UD+",
+      "IO",
+      "LEFT",
+      210
+    ],
+    [
+      "8",
+      "GND1",
+      "GND",
+      "LEFT",
+      240
+    ],
+    [
+      "9",
+      "GND2",
+      "GND",
+      "RIGHT",
+      240
+    ],
+    [
+      "10",
+      "DD+",
+      "IO",
+      "RIGHT",
+      210
+    ],
+    [
+      "11",
+      "DD-",
+      "IO",
+      "RIGHT",
+      180
+    ],
+    [
+      "12",
+      "PIN",
+      "IN",
+      "RIGHT",
+      150
+    ],
+    [
+      "13",
+      "SPD",
+      "IN",
+      "RIGHT",
+      120
+    ],
+    [
+      "14",
+      "VDD2",
+      "PWR",
+      "RIGHT",
+      90
+    ],
+    [
+      "15",
+      "GND2",
+      "GND",
+      "RIGHT",
+      60
+    ],
+    [
+      "16",
+      "VBUS2",
+      "PWR",
+      "RIGHT",
+      30
+    ]
+  ],
+  "frame": [
+    230,
+    270
+  ],
+  "reviewed_needs": [],
+  "notes": "ADI Rev. C 第 7 页图 3 和表 9 为引脚依据（12 脚按图 3 命名 PIN），第 13 页图 11 为 RW-16 机械依据。脚距 1.27 mm，本体 X 7.40–7.60 mm、Y 10.10–10.50 mm，端子外跨 10.00–10.65 mm，器件总高 2.35–2.65 mm。3D 本体及总高用范围中值，Place Bound 用最大高度 2.65 mm。规格书未给推荐 PCB 焊盘图，铜 1.65 × 0.65 mm，中心 X ±4.85 mm，以及阻焊、锡膏均为工艺预设，需核对隔离间距及装配工艺后确认。"
+}

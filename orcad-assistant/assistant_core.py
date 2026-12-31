@@ -40,6 +40,9 @@ def pin_type(raw):
     text = re.sub(r'\s+', ' ', str(raw or '').strip().upper())
     if text in TYPES:
         return text
+    io_code = re.fullmatch(r'(I\s*/\s*O|I|O|B)(?:\s*\(OPEN[ -]DRAIN\))?', text)
+    if io_code:
+        return {'I':'IN', 'O':'OUT', 'B':'IO', 'I/O':'IO'}[io_code[1].replace(' ', '')]
     chinese = {'地线': 'GND', '地': 'GND', '电源': 'PWR', '输入': 'IN',
                '输出': 'OUT', '输入/输出': 'IO', '模拟': 'ANA', '悬空': 'NC'}
     if text in chinese:
@@ -89,7 +92,7 @@ def load_project(path):
     project = json.loads(Path(path).read_text(encoding='utf-8-sig'))
     if project.get('version') != 1 or not isinstance(project.get('pins'), list):
         raise ValueError('不是受支持的符号项目文件')
-    if project.get('profile') not in ('auto', 'sensor', 'power', 'generic', 'simple', 'connector'):
+    if project.get('profile') not in ('auto', 'sensor', 'power', 'flash', 'generic', 'simple', 'connector'):
         raise ValueError('未知布局模板')
     if not isinstance(project.get('pitch'), int) or project['pitch'] < 10 or project['pitch'] % 10:
         raise ValueError('项目间距必须是正的 10 MIL 整数倍')
@@ -239,6 +242,13 @@ def chinese_signal_pins(page, number, path):
 
 
 def extract_pdf(path, progress=lambda msg: None, package=None):
+    from gd5f1gm7 import PDF_SHA256, local_pins
+    if Path(path).is_file() and hashlib.sha256(Path(path).read_bytes()).hexdigest() == PDF_SHA256:
+        return local_pins(path, package)
+    from reviewed_lga import project as reviewed_lga_project
+    reviewed_lga = reviewed_lga_project(path, package) if Path(path).is_file() else None
+    if reviewed_lga:
+        return reviewed_lga['pins']
     """Text tables first. Preserve page, bbox and conflicting observations."""
     from connector_profile import profile as connector_profile
     connector=connector_profile(path) if Path(path).is_file() else None
@@ -270,7 +280,7 @@ def extract_pdf(path, progress=lambda msg: None, package=None):
                         return next((i for i, c in enumerate(head) if re.fullmatch(pattern, c)), None)
                     ident = locate(r'(?:pin|pad|ball)(?:\s*(?:no\.?|number|#|num\.?))?\.?|引脚(?:编号|号)?|管脚(?:编号|号)?|球号|编号')
                     name = locate(r'(?:pin |signal |pad |ball )?name|signal|symbol|引脚名称|信号名称|信号名|管脚名称')
-                    typ = locate(r'(?:pin |signal )?type|i/o|io|类型|引脚类型')
+                    typ = locate(r'(?:pin |signal )?type|i\s*/\s*o(?:\s*type)?|io|类型|引脚类型')
                     if ident is not None and name is not None:
                         columns = (ident, name, typ)
                         previous = (columns, len(row), number)
@@ -411,14 +421,22 @@ def signal_order(pin):
     return (3, ((1, priorities.get(name, 10)),) + natural(name), 0, natural(pin['id']))
 
 
-LAYOUT_PROFILES={'auto':'自动推荐','sensor':'图像传感器','power':'电源管理','generic':'通用 IC','simple':'按脚号排列','connector':'连接器 · 奇左偶右'}
+LAYOUT_PROFILES={'auto':'自动推荐','sensor':'图像传感器','power':'电源管理','flash':'Flash 存储器','generic':'通用 IC','simple':'按脚号排列','connector':'连接器 · 奇左偶右'}
 
 
 def recommended_profile(project):
-    names={p['name'].upper() for p in project['pins']}
+    names={p.get('name','').upper() for p in project['pins']}
     identity=' '.join(str(project.get(k,'')) for k in ('device','footprint'))
     if ((project.get('pcb') or {}).get('spec') or {}).get('family')=='connector' or (names and all(p.get('type')=='PASS' for p in project['pins'])):return 'connector'
-    if re.search(r'TPS54\d+',identity,re.I) or ({'VIN','SW','FB'}<=names):return 'power'
+    flash_names = {token for name in names for token in re.findall(r'[A-Z0-9]+', name)}
+    flash_identity = re.search(r'\b(?:FLASH|SPI[- ]?(?:NAND|NOR)|W25[QN]|GD25|GD5F|MX25|MT25|AT25|EN25|XT25|BY25|FM25|IS25|S25FL|S25FS|N25Q|M25P)', identity, re.I)
+    serial_flash = ({'CS', 'VCC', 'VSS'} <= flash_names
+                    and bool(flash_names & {'SCK', 'SCLK'})
+                    and bool(flash_names & {'SI', 'SIO0', 'SO', 'SIO1', 'IO0', 'IO1'}))
+    if flash_identity or serial_flash:return 'flash'
+    regulator = (names & {'VIN', 'IN', 'PVIN'} and names & {'SW', 'LX', 'PH'}
+                 and names & {'FB', 'VFB', 'VSENSE'})
+    if re.search(r'TPS54\d+',identity,re.I) or regulator:return 'power'
     if any(high_speed(n) for n in names) or re.search(r'\b(?:GC\d{4}|SC\d{4}|OS04A10|IMX\d+)\b',identity,re.I):return 'sensor'
     return 'generic'
 
@@ -433,6 +451,7 @@ def layout_rule(project):
     chosen=effective_profile(project)
     rules={'sensor':'上电源 · 下 GND｜左控制 · 右 MIPI',
            'power':'上供电 · 下地｜左控制 · 右输出/反馈',
+           'flash':'左侧 CS、SO、WP、VSS 与 EPAD｜右侧 VCC、HOLD、SCK、SI',
            'generic':'上电源 · 下地｜左输入/双向 · 右输出',
            'simple':'按脚号两侧排列｜EP 单独置底','connector':'奇数左 · 偶数右｜按脚号由上到下'}
     return dict(profile=chosen,label=LAYOUT_PROFILES[chosen],recommended=LAYOUT_PROFILES[recommended_profile(project)],rule=rules[chosen])
@@ -447,6 +466,39 @@ def auto_layout(project):
             p.update(side='LEFT' if int(p['id'])%2 else 'RIGHT',group='连接器')
         # Capture/SVG use +Y down: ascending IDs must be placed first.
         pins.sort(key=lambda p:(SIDES.index(p['side']),int(p['id'])))
+        return
+    if profile == 'flash':
+        def flash_side_rank(pin):
+            name = pin['name'].upper()
+            tokens = set(re.findall(r'[A-Z0-9]+', name))
+            pin_id = pin['id'].upper()
+            if tokens & {'EP', 'EPAD', 'THERMAL', 'THERMALPAD', 'EXPOSEDPAD'} or pin_id.startswith(('EP', 'PAD')):
+                return 'LEFT', 50
+            if tokens & {'CS', 'CSN', 'CHIPSELECT', 'CHIPSELECTN'}:
+                return 'LEFT', 0
+            if tokens & {'SO', 'SIO1', 'IO1', 'DO', 'DATAOUT'}:
+                return 'LEFT', 10
+            if tokens & {'WP', 'WPN', 'SIO2', 'IO2', 'WRITEPROTECT'}:
+                return 'LEFT', 20
+            if tokens & {'VSS', 'GND', 'VSS1', 'VSS2'}:
+                return 'LEFT', 30
+            if tokens & {'VCC', 'VDD', 'VCCQ', 'VDDQ'}:
+                return 'RIGHT', 0
+            if tokens & {'HOLD', 'HOLDN', 'RESET', 'RESETN', 'SIO3', 'IO3'}:
+                return 'RIGHT', 10
+            if tokens & {'SCK', 'SCLK', 'CLK', 'CLOCK'}:
+                return 'RIGHT', 20
+            if tokens & {'SI', 'SIO0', 'IO0', 'DI', 'DATAIN'}:
+                return 'RIGHT', 30
+            if pin['type'] == 'NC' or name == 'NC':
+                return 'BOT', 0
+            return ('RIGHT', 40) if pin['type'] in ('OUT', 'IO') else ('LEFT', 40)
+        for pin in pins:
+            side, rank = flash_side_rank(pin)
+            pin.update(side=side, group='Flash')
+            pin['_flash_rank'] = rank
+        pins.sort(key=lambda pin:(SIDES.index(pin['side']), pin.pop('_flash_rank'),
+                                  natural(pin['id'])))
         return
     if profile == 'simple':
         exposed = [p for p in pins if re.fullmatch(r'(?:EP|PAD)\d*', p['id'])]
@@ -489,11 +541,15 @@ def auto_layout(project):
 
 
 def issues(project):
+    from reviewed_ic import import_findings
+
     result = []
     def add(key, text, pin='', blocking=False):
         result.append(dict(key=key, text=text, pin=pin, blocking=blocking))
     if not project['pins']:
         add('empty', '先导入规格书或引脚表', blocking=True)
+    for key, message, blocking in import_findings(project):
+        add('datasheet-preflight:' + key, message, blocking=blocking)
     ids = Counter(p['id'] for p in project['pins'])
     for pin in project['pins']:
         pid = pin['id']
@@ -567,6 +623,13 @@ def config(project, env):
     round20 = lambda n: math.ceil(n / 20) * 20
     width = round20(max(260, max(span('TOP'), span('BOT')) + 2 * margin_x, 2 * horizontal + 120))
     height = round20(max(260, max(span('LEFT'), span('RIGHT')) + 2 * margin_y, 2 * vertical + 120))
+    flash = effective_profile(project) == 'flash'
+    if flash and not groups['TOP'] and not groups['BOT']:
+        labels = [max((len(pin['name']) for pin in project['pins'] if pin['side'] == side), default=0)
+                  for side in ('LEFT', 'RIGHT')]
+        width = round20(max(140, 7 * sum(labels) + 30))
+        margin_y = 30
+        height = round20(max(100, max(span('LEFT'), span('RIGHT')) + 2 * margin_y + pitch))
     manual=project.get('symbol_layout',{})
     if manual:
         width,height=manual['frame']
@@ -580,8 +643,9 @@ def config(project, env):
                     manual.get('names',{}).get(p['id'],{}).get('resolved',p['name'])
                     if manual.get('names',{}).get(p['id'],{}).get('base')==p['name'] else p['name'],p['type']) for p in project['pins']},
                 W=width, H=height, Y0=margin_y, PITCH=pitch, GAP=1,PIN_LENGTH=project.get('symbol_pin_length',30),
-                REF_POS=(width // 2, -40 if project.get('symbol_graphics') else height // 2 - 20),
-                VAL_POS=(width // 2, -20 if project.get('symbol_graphics') else height // 2 + 20),
+                ALIGN_SIDE_TOP=flash,
+                REF_POS=(width // 2, -20 if flash else -40 if project.get('symbol_graphics') else height // 2 - 20),
+                VAL_POS=(width // 2, height + 20 if flash else -20 if project.get('symbol_graphics') else height // 2 + 20),
                 DROP_BALLS=set(), DROP_NC=False,
                 MANUAL_PINS={p['id']:manual['pins'][p['id']] for p in project['pins']} if manual else {}, **groups)
 
@@ -638,7 +702,8 @@ def split_parts(project, maximum=64):
 def section_layouts(project, env):
     # Resolve names globally before splitting, so duplicate power pins remain unique.
     naming_project=dict(project)
-    naming_project.pop('symbol_layout',None)
+    if len(part_ids(project)) > 1:
+        naming_project.pop('symbol_layout',None)
     _, all_pins = layout(naming_project, env)
     names = {p[0]: p[1] for p in all_pins}
     for pin in project['pins']:
@@ -657,7 +722,8 @@ def section_layouts(project, env):
     width = max(cfg['W'] for _, cfg in sections)
     height = max(cfg['H'] for _, cfg in sections)
     for _, cfg in sections:
-        cfg.update(W=width, H=height, REF_POS=(width//2,height//2-20), VAL_POS=(width//2,height//2+20))
+        ref_y, value_y = (-20,height+20) if cfg.get('ALIGN_SIDE_TOP') else (height//2-20,height//2+20)
+        cfg.update(W=width, H=height, REF_POS=(width//2,ref_y), VAL_POS=(width//2,value_y))
     return [(section, cfg, generator.build(cfg, dry_run=True)) for section, cfg in sections]
 
 

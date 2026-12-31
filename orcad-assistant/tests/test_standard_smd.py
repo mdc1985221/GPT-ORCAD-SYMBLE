@@ -3,6 +3,28 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import standard_smd as sm,polygon_smd,model3d_pipeline as model
 class StandardSmdTests(unittest.TestCase):
+ def test_reviewed_single_package_with_process_preset_enables_only_mechanical_auto_review(self):
+  from unittest.mock import patch
+  from pcb_workflow import review_imported_parameters
+
+  recipe = json.loads((sm.BASE / 'templates/standard_smd/adum3160.json').read_text(encoding='utf8'))
+  with tempfile.TemporaryDirectory() as folder:
+   path = Path(folder) / 'renamed.pdf'
+   path.write_bytes(b'%PDF-review-fixture')
+   digest = hashlib.sha256(path.read_bytes()).hexdigest()
+   recipe['source']['sha256'] = digest
+   with patch.object(sm, 'reviewed_pdf_candidates', return_value=[recipe]):
+    project = sm.reviewed_pdf_project(path)
+   review_imported_parameters(project, digest)
+  pcb = project['pcb']
+  spec = pcb['spec']
+  self.assertEqual(len(spec['pads']), 16)
+  self.assertEqual(spec['height_max'], 2.65)
+  self.assertFalse(pcb['confirmed'])
+  self.assertEqual(next(row['kind'] for row in spec['evidence'] if row['field']=='pad.copper'), 'preset')
+  self.assertTrue(project['model3d']['confirmed'])
+  self.assertEqual(project['model3d']['total_height'], 2.50)
+
  def test_gullwing_family_pdf_requires_explicit_choice_and_preserves_pin_source(self):
   from unittest.mock import patch
   from assistant_core import PackageSelectionRequired

@@ -34,7 +34,8 @@ def suggest_category(project):
     if re.search(r'DIODE|二极管',text):return 'diode'
     if re.search(r'CONNECTOR|连接器',text):return 'connector'
     if re.search(r'CRYSTAL|OSCILLATOR|晶振',text):return 'crystal'
-    if re.search(r'EEPROM|FLASH|DDR|SRAM|存储',text):return 'ic-memory'
+    if re.search(r'EEPROM|FLASH|DDR|SRAM|存储',text) or core.recommended_profile(
+            dict(project, pins=project.get('pins') or [])) == 'flash':return 'ic-memory'
     if re.search(r'REGULATOR|LDO|BUCK|BOOST|PMIC|电源',text):return 'ic-power'
     if re.search(r'TRANSCEIVER|RS485|RS232|接口',text):return 'ic-interface'
     return 'ic-other' if len(project.get('pins',[]))>3 else 'other'
@@ -63,11 +64,12 @@ class Library:
         if not folder.is_relative_to(self.root):raise ValueError('器件库路径无效')
         return folder
 
-    def _read(self, folder):
+    def _read(self, folder, *, snapshot=None):
         item=json.loads((folder/'_internal/item.json').read_text(encoding='utf8'))
         item['paths']={key:str(folder/relative) if (folder/relative).is_dir() else None
             for key,relative in [('capture','symbol'),('psmpath','pcb/psm'),('padpath','pcb/pad'),('model3d','3d')]}
-        snapshot=json.loads((folder/'_internal/project.json').read_text(encoding='utf8'))
+        if snapshot is None:
+            snapshot=json.loads((folder/'_internal/project.json').read_text(encoding='utf8'))
         item['manufacturer']=snapshot.get('manufacturer','')
         item['category_label']=next((c['label'] for c in CATEGORIES if c['id']==item['category']),item['category'])
         return item
@@ -79,7 +81,56 @@ class Library:
             result.append(self._read(p.parent.parent))
         return sorted(result,key=lambda i:i['created'],reverse=True)
 
+    def catalogue(self, archive, cache=None):
+        """Cache parsed metadata only. Always check PDF and file availability."""
+        with archive.lock:
+            devices = archive._load()['devices']
+        items = []
+        seen = set()
+        for meta in self.root.glob('*/*/_internal/item.json'):
+            if meta.parts[-4].startswith('.'):
+                continue
+            folder = meta.parent.parent.resolve()
+            if not folder.is_relative_to(self.root):
+                raise ValueError('器件库路径无效')
+            project = meta.with_name('project.json')
+            key = str(folder)
+            def read():
+                snapshot = core.load_project(project)
+                return self._read(folder, snapshot=snapshot), archive.key(snapshot)
+            if cache is None:
+                item, pdf_key = read()
+            else:
+                item, pdf_key = cache.lookup(key, meta, project, read)
+            ident = item['id']
+            if (ident != folder.name or ident in seen or not re.fullmatch('[a-f0-9]{24}',ident)
+                    or item['category'] != folder.parent.name):
+                raise ValueError(f'器件库编号重复或路径不一致：{ident}')
+            seen.add(ident)
+            item['datasheets'] = archive.records_for_key(pdf_key, devices)
+            items.append(item)
+        return sorted(items, key=lambda item:item['created'], reverse=True)
+
     def get(self, item_id):return self._read(self._folder(item_id))
+
+    def matching_pdf(self, digest):
+        """Find the newest complete verified version of each exact-source device."""
+        matches = {}
+        for item in self.list():
+            extensions = {Path(record['path']).suffix.lower() for record in item['files']}
+            if (item['status'] != 'PASS' or not item['pcb']
+                    or item['model3d_status'] != 'generated'
+                    or not {'.olb', '.psm', '.pad', '.step'} <= extensions):
+                continue
+            project = self.project(item['id'])
+            if not any(source.get('sha256') == digest
+                       and Path(source.get('path', '')).suffix.lower() == '.pdf'
+                       for source in project.get('sources', []) if isinstance(source, dict)):
+                continue
+            key = tuple(str(item[field]).casefold() for field in
+                        ('manufacturer', 'device', 'footprint', 'pins', 'parts'))
+            matches.setdefault(key, (item, project))
+        return list(matches.values())
 
     def import_history(self, record):
         """Copy a selected history record into persistent storage, without promoting QA."""
@@ -176,7 +227,10 @@ class Library:
             migrated=copy.deepcopy(snapshot);pcb_workflow.enrich_project(migrated)
             if migrated['pcb']['spec']!=spec:raise ValueError('旧版中心坐标需要修正并重新生成')
             spec_path=self._source(Path(generated.get('pcb_directory',''))/'spec.json')
-            if json.loads(spec_path.read_text(encoding='utf8'))!=spec:raise ValueError('PCB 参数与构建快照不一致')
+            saved_spec = json.loads(spec_path.read_text(encoding='utf8'))
+            if 'drawing_revision' not in spec:
+                saved_spec.pop('drawing_revision', None)
+            if saved_spec!=spec:raise ValueError('PCB 参数与构建快照不一致')
             adir=(Path(generated['pcb_directory'])/'allegro').resolve()
             if spec.get('kind') in ('polygon_smd', 'pth_connector'):
                 wanted={('pcb/pad/' if name.endswith('.pad') else 'pcb/psm/' if name.endswith(('.psm','.ssm')) else 'pcb/source/')+name:name

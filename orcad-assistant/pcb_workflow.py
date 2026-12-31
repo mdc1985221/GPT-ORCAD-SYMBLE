@@ -9,12 +9,14 @@ from pathlib import Path
 import footprint_pipeline as fp
 
 GC5623_PDF_SHA256 = 'a56a4aac0eb274bb40cbf20ba5a460a5052d021cf4498bb5610fb17139c196c7'
+GC5623_V1_PDF_SHA256 = '735c2215beb5dc2537b891bb6aa919e4f98787d10b9bc94cbcd9478eb1dc4367'
 BALL_SIZE_COPPER = {'GC5623_CSP35', 'SC835HAI_CSP41_6P346X4P13'}
 
 # Versions with an independently checked pinout and top-view footprint.
 # Layout-critical choices in other packages continue through manual review.
 REVIEWED_CSP = {
     GC5623_PDF_SHA256: 'GC5623_CSP35',
+    GC5623_V1_PDF_SHA256: 'GC5623_CSP35',
     'ce4fd6a057c12968f1d2bebc43abc658016f4b1544fa25f98df7cecc9314d770': 'SC8238_CS3NN00',
     '364fb211571c4234dc167143425fe034d92bf54a28ee0dc2722f4d4dd0b889a6': 'GC5613_C43YA',
     '22d204da3174d3ebe8bc299e7993c140903591e67e633723d2baf931c14948c5': 'AW93208CSR_WLCSP15',
@@ -41,9 +43,11 @@ def review_imported_parameters(project, pdf_sha256):
         pcb['needs'] = [str(exc)]
         return
 
-    if pdf_sha256 == GC5623_PDF_SHA256:
+    if pdf_sha256 in (GC5623_PDF_SHA256, GC5623_V1_PDF_SHA256):
         gc5623_application_layout(project)
-    pcb.update(confirmed=True, review_method='automatic')
+    land_is_preset = (spec.get('standard_recipe') or {}).get('land_is_preset', False)
+    pcb.update(confirmed=not land_is_preset,
+               review_method='datasheet_candidate' if land_is_preset else 'automatic')
     coverage = 'coverage:' + pdf_sha256 + ':'
     project['reviewed'].extend(issue['key'] for issue in core.issues(project)
                                if issue['key'].startswith(coverage))
@@ -51,8 +55,8 @@ def review_imported_parameters(project, pdf_sha256):
     options = dict(enabled=True, confirmed=True, review_method='automatic',
                    total_height=spec.get('height_nominal'),
                    dimension_source='本机自动核对 · 规格书尺寸及已核对模板')
-    if reviewed_csp:
-        options['ball_height'] = spec.get('ball_height')
+    if spec.get('ball_height'):
+        options['ball_height'] = spec['ball_height']
     try:
         model3d_pipeline.plan(spec, options)
     except ValueError as exc:
@@ -128,9 +132,14 @@ def enrich_height(project):
 
 
 def enrich_project(project):
+    restore_sc465sl_draft(project)
     enrich_height(project)
+    refresh_gd5f1gm7_wson_draft(project)
+    restore_reviewed_gullwing_draft(project)
     pcb=project.get('pcb') or {};spec=pcb.get('spec')
     if not spec:return
+    if (spec.get('terminal_profile') or {}).get('documented') is True:
+        offer_documented_model(project)
     if (not project.get('generated') and project.get('device') == 'AW93208CSR'
             and spec['name'] == 'AW93208CSR_WLCSP15'):
         spec['package_family'] = 'bga'
@@ -171,7 +180,40 @@ def enrich_project(project):
         project['generated']=None
 
 
+def restore_sc465sl_draft(project):
+    """Fill an older pin-only import while preserving its symbol edits."""
+    from sc465sl import DIGESTS, project as reviewed_project
+
+    pcb = project.get('pcb') or {}
+    if (project.get('device', '').upper() != 'SC465SL' or pcb.get('spec')
+            or project.get('generated') or project.get('model3d')):
+        return
+    draft = pcb.get('draft') or {}
+    baseline = {'name': 'SC465SL', 'w': 8.65, 'h': 5.65, 'px': .7, 'py': .6}
+    if any(value not in (None, '', baseline.get(key)) for key, value in draft.items()):
+        return
+    for source in project.get('sources', []):
+        if source.get('sha256') not in DIGESTS:
+            continue
+        path = Path(source['path'])
+        if not path.is_file():
+            continue
+        reviewed = reviewed_project(path)
+        if reviewed and {p['id'] for p in reviewed['pins']} == {p['id'] for p in project['pins']}:
+            project.update(pcb=reviewed['pcb'], footprint=reviewed['footprint'],
+                           template_match=reviewed['template_match'])
+            review_imported_parameters(project, source['sha256'])
+            return
+
+
 def inspect_pdf(path, pins, package=None):
+    from reviewed_lga import PACKAGE, project as reviewed_lga_project
+    lga = reviewed_lga_project(path, package)
+    if lga:
+        if {p['id'] for p in pins} == {p['id'] for p in lga['pins']}:
+            return lga['pcb']
+        return dict(spec=None, confirmed=False, notes=[], sources=[],
+                    needs=['引脚编号与已核对的 LGA 规格书不一致'])
     from connector_profile import profile as connector_profile
     connector=connector_profile(path)
     if connector:return connector['pcb']
@@ -190,7 +232,23 @@ def inspect_pdf(path, pins, package=None):
     with fitz.open(path) as doc:
         texts=[p.get_text() for p in doc]
     text='\n'.join(texts)
-    if package and not (package.upper() == 'CSP' and re.search(r'\bSC8238\b', text)):
+    if PACKAGE.search(package or '') or (not package and PACKAGE.search(text)
+                                       and not re.search(r'\b(?:BGA|CSP|WLCSP)\d*\b', text, re.I)):
+        result['package_family'] = 'lga'
+        result['needs'] = ['LGA／OLGA：需要平面焊盘顶视坐标、铜／阻焊／锡膏轮廓、机械端子及总高度']
+        return result
+    from gd5f1gm7 import BGA_IDS, PDF_SHA256, inspect_bga, inspect_wson, select
+    if 'DS-GD5F1GM7xExxG-Rev1.1' in text and hashlib.sha256(Path(path).read_bytes()).hexdigest() == PDF_SHA256:
+        name, page, code = select(package)
+        if code != 'B' and {p['id'] for p in pins} == set('123456789'):
+            return inspect_wson(texts[page-1], name, page)
+        if code == 'B' and {p['id'] for p in pins} == set(BGA_IDS):
+            return inspect_bga(name, page)
+        result['needs'] = [f'{name} 的实体脚号与第 6 页不一致，请核对后重新导入']
+        return result
+    if package and not ((package.upper() == 'CSP' and re.search(r'\bSC8238\b', text))
+                        or hashlib.sha256(Path(path).read_bytes()).hexdigest() in REVIEWED_CSP
+                        and not re.search(r'\b(?:SOP|QFN|DIP)', package, re.I)):
         result['needs'] = [f'请按 {package} 封装图核对并填写 PCB 尺寸']
         return result
     height=extract_height(texts)
@@ -298,8 +356,9 @@ def inspect_pdf(path, pins, package=None):
             result['notes']=['已识别到 OS04A10 尺寸表，但需核对球阵列行列及图示方向。']
             return result
     gc4693=bool(re.search(r'\bGC4693\b',text,re.I))
-    gc5623=('GC5623-C35YA CSP Datasheet V0.0 Preliminary' in text
-            and hashlib.sha256(Path(path).read_bytes()).hexdigest() == GC5623_PDF_SHA256)
+    gc5623 = ('GC5623-C35YA CSP Datasheet' in text
+              and hashlib.sha256(Path(path).read_bytes()).hexdigest()
+              in (GC5623_PDF_SHA256, GC5623_V1_PDF_SHA256))
     mirrored_edges=gc4693 or gc5623
     for key,(label,symbol) in labels.items():
         hits=[]
@@ -368,16 +427,24 @@ def inspect_pdf(path, pins, package=None):
         spec['mechanical_dimensions']={}
         for symbol,label in labels_3d.items():
             key=re.escape(label).replace(r'\ ',r'\s+')
-            match=re.search(key+r'\s+'+symbol+r'\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)',texts[12])
+            pattern = key+r'\s+'+symbol+r'\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)'
+            page = 12 if symbol == 'C' and re.search(pattern, texts[11]) else 13
+            match = re.search(pattern, texts[page-1])
+            if not match:
+                result.update(spec=None, needs=[f'GC5623 第 12–13 页缺少 {label}（{symbol}）尺寸'])
+                return result
             nominal,minimum,maximum=map(float,match.groups())
             spec['mechanical_dimensions'][symbol]=dict(label=label,symbol=symbol,typ=nominal,
-                                                       min=minimum,max=maximum,unit='mm',page=13)
-            result['sources'].append(dict(field=symbol,page=13,text=' '.join(match[0].split())+' mm'))
+                                                       min=minimum,max=maximum,unit='mm',page=page)
+            result['sources'].append(dict(field=symbol,page=page,text=' '.join(match[0].split())+' mm'))
         result['sources'].append(dict(field='感光区',page=15,text='2960 × 1666 像素 × p7 像素尺寸 1.85 µm，推导为 5.476 × 3.0821 mm'))
+        pin_note = ('V1.0 第 10–11 页引脚表采用其修订版名称和电气类型。'
+                    if spec['pitch'][1] == .580 else
+                    'p10 图 E3=DGND，p11 表 E3=MGND，类型均为 GND；符号采用表中名称。p11 的 C6 PWDNB 类型标为 Output，描述为休眠控制，符号保留表中类型，待与原厂核对。')
         result['notes'].extend([
             'p10/p12 顶视 A1 左上，左=S3、右=S1。p13 坐标与尺寸链一致，光学与 BGA 同点 (+0.02425, −0.09428) mm。',
-            'p10 图 E3=DGND，p11 表 E3=MGND，类型均为 GND；符号采用表中名称。p11 的 C6 PWDNB 类型标为 Output，描述为休眠控制，符号保留表中类型，待与原厂核对。',
-            'V0.0 Preliminary 未给 PCB 推荐铜、阻焊及锡膏尺寸。预览工艺值需由设计方确认。',
+            pin_note,
+            '规格书未给 PCB 推荐铜、阻焊及锡膏尺寸。本版沿用用户指定的 1:1 铜 PAD。',
             spec['appearance_profile']['notice'],
         ])
     return result
@@ -516,6 +583,28 @@ def verify_parameters(project, spec):
     if project['footprint']!=spec['name']:raise ValueError('PCB 封装名称不一致，请保存 PCB 参数以同步名称')
 
 
+def restore_reviewed_gullwing_draft(project):
+    """Fill a saved pin-only draft from the exact reviewed PDF, preserving pin edits."""
+    from standard_smd import reviewed_pdf_project
+
+    pcb = project.get('pcb') or {}
+    if pcb.get('spec') or pcb.get('draft') or project.get('generated') or project.get('model3d'):
+        return
+    for source in project.get('sources', []):
+        if source.get('sha256') != 'a874ef351672dd27e0a79ef24db5e25bc43d14f9f75a2219b38b8dfa0d2f0f06':
+            continue
+        path = Path(source['path'])
+        if not path.is_file():
+            continue
+        verified = reviewed_pdf_project(path)
+        if not verified or {pin['id'] for pin in verified['pins']} != {pin['id'] for pin in project['pins']}:
+            continue
+        project.update(pcb=verified['pcb'], footprint=verified['footprint'],
+                       template_match=verified['template_match'])
+        review_imported_parameters(project, source['sha256'])
+        return
+
+
 def check(project):
     pcb=project.get('pcb') or {};spec=pcb.get('spec')
     if not spec:raise ValueError('PCB 尺寸尚不完整，请在 PCB 封装页补齐参数')
@@ -547,6 +636,76 @@ def prepare_build_spec(spec):
         return with_pad_corner_radius(spec)
     from polygon_smd import with_rounded_pads
     return with_rounded_pads(spec)
+
+
+def refresh_gd5f1gm7_wson_draft(project):
+    """Restore the center land for saved eight-pin drafts from the known PDF."""
+    import assistant_core as core
+    from gd5f1gm7 import EXPOSED_PIN, PDF_SHA256, local_pins
+
+    pcb = project.get('pcb') or {}
+    spec = pcb.get('spec') or {}
+    ids = {pin['id'] for pin in project.get('pins', [])}
+    if (project.get('generated') or project.get('symbol_layout')
+            or not spec.get('name','').startswith('GD5F1GM7_WSON8_')
+            or pcb.get('review_method') != 'datasheet_candidate'
+            or ids not in (set('12345678'), set('123456789'))):
+        return
+    source = next((row for row in project.get('sources', []) if row.get('sha256')==PDF_SHA256), None)
+    path = Path(source['path']) if source else None
+    if not path or not path.is_file() or core.source_record(path)['sha256'] != PDF_SHA256:
+        return
+    package = spec.get('package_label') or project.get('selected_package')
+    if not package:
+        return
+    new_pins = local_pins(path,package)
+    if new_pins[-1]['id'] != EXPOSED_PIN[0]:
+        return
+    if EXPOSED_PIN[0] not in ids:
+        pins = [*project['pins'], new_pins[-1]]
+        revised = inspect_pdf(path,pins,package=package)
+        revised['spec'] = prepare_build_spec(revised['spec'])
+        revised['notes'] = revised['spec']['notes']
+        project.update(pcb=revised,pins=pins,expected_count=len(pins))
+        core.auto_layout(project)
+        previous_model = project.get('model3d') or {}
+        if previous_model.get('total_height') in (None, revised['spec']['height_nominal']):
+            project.pop('model3d',None)
+            offer_documented_model(project)
+            if project.get('model3d') and previous_model.get('confirmed') and previous_model.get('enabled') is False:
+                project['model3d']['enabled'] = False
+        project.pop('model3d_generated',None)
+    checked = {(pin['id'], pin['name'], pin['type']) for pin in new_pins}
+    actual = {(pin['id'], pin['name'], pin['type']) for pin in project['pins']}
+    if checked == actual:
+        project['reviewed'].extend(item['key'] for item in core.issues(project)
+                                   if item['key'].startswith(('coverage:', 'ai-extraction:')))
+
+
+def offer_documented_model(project):
+    pcb = project.get('pcb') or {}
+    spec = pcb.get('spec') or {}
+    profile = spec.get('terminal_profile') or {}
+    automatic = profile.get('documented') is True
+    current = project.get('model3d') or {}
+    if current and (not automatic or current.get('confirmed')
+                    or current.get('total_height') != profile.get('total_height')):
+        return
+    import model3d_pipeline
+
+    if profile.get('total_height') is None and not (spec.get('height_nominal') and spec.get('ball_height')):
+        return
+    options = dict(total_height=profile.get('total_height',spec.get('height_nominal')), confirmed=True,
+                   dimension_source=profile.get('dimension_source', '规格书机械图'))
+    if spec.get('ball_height'):
+        options['ball_height'] = spec['ball_height']
+    try:
+        model3d_pipeline.plan(spec, options)
+    except ValueError as exc:
+        pcb['model3d_review_note'] = str(exc)
+    else:
+        project['model3d'] = dict(options, confirmed=automatic, enabled=automatic,
+                                  review_method='automatic' if automatic else 'candidate')
 
 
 def build(project,env,output_root,progress):

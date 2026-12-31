@@ -22,7 +22,7 @@ async function model3dDialog(itemId=null){
  // Symbol-only saved versions may still contain a mechanical snapshot.
  if(!s){toast('需要先补齐器件机械尺寸');return}
  if(s.family==='connector'){toast('此连接器当前提供符号与PCB；3D需补齐本体相对焊盘位置后建模');return}
- if(s.family==='standard_smd'){standardModelDialog(s,itemId);return}
+ if(s.family==='standard_smd'&&s.standard_recipe){standardModelDialog(s,itemId);return}
  if(s.kind==='polygon_smd'){
   if(!s.terminal_profile){toast('此封装仍需补齐 3D 端子机械参数');return}
   polygonModelDialog(s,itemId);return
@@ -179,10 +179,56 @@ function drawModel3D(target,data){
 }
 
 function polygonModelDialog(s,itemId){
- const options=state.project.model3d||{};
- dialog(`<h2>QFN 器件 3D</h2><p>本体 ${s.body.join(' × ')} mm；端子采用规格书的器件机械尺寸，PCB 焊盘采用推荐焊盘图。</p><div class="field"><label>总高度（mm，规格书 ${s.height_min}–${s.height_max}）</label><input id="qfn-model-height" type="number" step=".01" value="${options.total_height??s.height_nominal}"></div><p>${esc(s.terminal_profile.notice)}</p><label><input id="qfn-model-confirm" type="checkbox"> 已核对高度并接受已标注的端子外观近似。</label><div class="actions"><button onclick="closeDialog()">取消</button><button id="qfn-model-build" class="primary">生成并验证 STEP</button></div>${!itemId&&state.project.model3d_generated?'<button id="model-existing">预览 / 下载已生成模型</button>':''}`);
+ const options=itemId?libraryDetail?.model3d?.plan||{}:state.project.model3d||{};
+ const profile=s.terminal_profile;
+ const automatic=profile.documented===true, defaultHeight=options.total_height??profile.total_height;
+ const heightField=`<div class="field"><label for="qfn-model-height">总高度 · mm（${s.height_min}–${s.height_max}）</label>
+ <input id="qfn-model-height" type="number" step="any" min="${s.height_min}" max="${s.height_max}" value="${esc(defaultHeight)}" required></div>`;
+ dialog(`<h2>${esc(s.package_label||'贴片器件')} · 3D</h2>
+ <p>本体 ${s.body.join(' × ')} mm。3D 端子按机械图，PCB 焊盘按所列图纸或工艺依据。</p>
+ ${automatic?`<p id="qfn-model-source"></p><details><summary>调整高度</summary>${heightField}</details>`:heightField}
+ <p>${esc(profile.notice)}</p>
+ ${automatic?'':`<label><input id="qfn-model-confirm" type="checkbox" ${options.confirmed?'checked':''}> 已核对机械高度及端子。</label>`}
+ ${automatic&&!itemId?jointStepSetting(options):''}
+ <div class="actions"><button onclick="closeDialog()">取消</button>
+ ${itemId?'':`<button id="qfn-model-config">${automatic?'保存 3D 设置':'确认并加入联合生成'}</button>`}
+ <button id="qfn-model-build" class="primary">生成并验证 STEP</button></div>
+ ${!itemId&&state.project.model3d_generated?'<button id="model-existing">预览 / 下载已生成模型</button>':''}`);
+ const height=$('qfn-model-height'), confirmation=$('qfn-model-confirm');
+ const fromDatasheet=()=>automatic&&height.valueAsNumber===profile.total_height;
+ const updateHeightSource=()=>{
+  if(!automatic)return;
+  const source=fromDatasheet()?profile.dimension_source:'手动设置';
+  $('qfn-model-source').textContent=`总高 ${height.value||'待填写'} mm · ${source}`;
+ };
+ height.oninput=()=>{if(confirmation)confirmation.checked=false;updateHeightSource()};
+ updateHeightSource();
+ const values=(build=false)=>{
+  if(!height.checkValidity()){
+   const details=height.closest('details');
+   if(details)details.open=true;
+   height.reportValidity();
+   return null;
+  }
+  const documented=fromDatasheet();
+  if(confirmation&&!confirmation.checked){toast('请先核对机械高度及端子');return null}
+  return {confirmed:true,enabled:build||($('model-enabled')?.checked??true),total_height:height.valueAsNumber,
+          review_method:documented?'automatic':'manual',
+          dimension_source:documented?profile.dimension_source:'用户确认的机械高度'};
+ };
  if($('model-existing'))$('model-existing').onclick=()=>showCurrentModel();
- $('qfn-model-build').onclick=async()=>{if(!$('qfn-model-confirm').checked){toast('请先确认高度与外观近似');return}const opts={confirmed:true,enabled:true,total_height:Number($('qfn-model-height').value)};if(!await act({action:'model3d-build',id:itemId,options:opts}))return;closeDialog();while(state.job.busy){await new Promise(r=>setTimeout(r,600));state=await api('/api/state')}if(state.job.error){toast(state.job.error);return}if(itemId){librarySelected=state.model3d_item;await loadLibrary()}else await showCurrentModel()};
+ if($('qfn-model-config'))$('qfn-model-config').onclick=async()=>{
+  const options=values();
+  if(options&&await act({action:'model3d-config',options}))closeDialog();
+ };
+ $('qfn-model-build').onclick=async()=>{
+  const options=values(true);
+  if(!options||!await act({action:'model3d-build',id:itemId,options}))return;
+  closeDialog();
+  while(state.job.busy){await new Promise(r=>setTimeout(r,600));state=await api('/api/state')}
+  if(state.job.error){toast(state.job.error);return}
+  if(itemId){librarySelected=state.model3d_item;await loadLibrary()}else await showCurrentModel()
+ };
 }
 
 function standardModelDialog(s,itemId){

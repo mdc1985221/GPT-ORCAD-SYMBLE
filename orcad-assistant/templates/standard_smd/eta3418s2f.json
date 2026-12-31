@@ -1,0 +1,116 @@
+{
+  "device": "ETA3418S2F",
+  "footprint": "ETA3418S2F_SOT23_5",
+  "manufacturer": "ETA Solutions",
+  "category": "ic-power",
+  "style": "gullwing",
+  "package": "SOT23_5_ETA3418",
+  "package_label": "SOT23-5",
+  "single_package_pdf": true,
+  "land_is_preset": true,
+  "body": [
+    1.6,
+    2.95
+  ],
+  "body_max": [
+    1.7,
+    3.05
+  ],
+  "model_height": 1.15,
+  "height_min": 1.05,
+  "height_max": 1.25,
+  "height_selection": "documented_range_midpoint",
+  "terminal": {
+    "axis": "x",
+    "overall": 2.8,
+    "width": 0.4,
+    "thickness": 0.15,
+    "foot_length": 0.35,
+    "standoff": 0.05
+  },
+  "land": {
+    "size": [
+      1,
+      0.6
+    ],
+    "radius": 0.0254,
+    "mask_expansion": 0.05,
+    "paste_inset": 0.03,
+    "rows": [
+      {
+        "pins": [
+          "1",
+          "2",
+          "3"
+        ],
+        "across": -1.2,
+        "along": [
+          0.95,
+          0,
+          -0.95
+        ]
+      },
+      {
+        "pins": [
+          "5",
+          "4"
+        ],
+        "across": 1.2,
+        "along": [
+          0.95,
+          -0.95
+        ]
+      }
+    ]
+  },
+  "source": {
+    "file": "ETA3418S2F.pdf",
+    "sha256": "6cc777755cbd8222842afd56f4435eb32f7265be69933b97f8b7b4dd0e45d339",
+    "pin_page": 2,
+    "mechanical_page": 8,
+    "land_page": null
+  },
+  "pins": [
+    [
+      "1",
+      "EN",
+      "IN",
+      "LEFT",
+      60
+    ],
+    [
+      "2",
+      "GND",
+      "GND",
+      "BOT",
+      60
+    ],
+    [
+      "3",
+      "SW",
+      "OUT",
+      "RIGHT",
+      30
+    ],
+    [
+      "4",
+      "IN",
+      "PWR",
+      "LEFT",
+      30
+    ],
+    [
+      "5",
+      "FB",
+      "ANA",
+      "RIGHT",
+      60
+    ]
+  ],
+  "frame": [
+    120,
+    100
+  ],
+  "reviewed_needs": [],
+  "notes": "ETA3418 Rev. 1.4，p1 订货型号和典型应用，p2 顶视图，p8 机械尺寸。脚距 0.95 mm，本体 1.50–1.70 × 2.85–3.05 mm，端子外跨 2.65–2.95 mm，总高 1.05–1.25 mm。p7 是 PCB 摆放布线示意，无标注 land 尺寸。铜盘 1.00 × 0.60 mm、排距 2.40 mm、阻焊及锡膏属于候选，需目标板工艺确认。"
+}

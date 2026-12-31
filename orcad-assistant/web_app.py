@@ -1,10 +1,12 @@
 """Local HTML workspace; existing Python extraction/build engine is shared."""
 import base64
 import copy
+import hashlib
 import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import traceback
@@ -19,12 +21,21 @@ import footprint_pipeline
 import library_manager
 import history_catalog
 import datasheet_archive
+import design_brief
 import model3d_pipeline
 import pdf_ai
+import ai_package_geometry
+import pdf_ai_settings
 from urllib.parse import urlsplit, parse_qs, quote
 
 BASE = Path(__file__).parent
 STATE = BASE / 'workspace'
+HISTORY_BASE = BASE.parent
+
+
+def workspace_id():
+    # The public health probe does not need to disclose the local directory.
+    return hashlib.sha256(os.path.normcase(str(STATE.resolve())).encode('utf-8')).hexdigest()
 
 
 def build_failure(error, retry_action):
@@ -46,7 +57,7 @@ def build_failure(error, retry_action):
 
 
 class Workspace:
-    def __init__(self):
+    def __init__(self, ai_settings_path=None):
         self.project = core.new_project()
         self.env = core.DEFAULT_ENV.copy()
         if (STATE / 'environment.json').exists():
@@ -54,25 +65,76 @@ class Workspace:
         self.history = []
         self.job = dict(busy=False, message='准备就绪', error='',progress=0)
         self.reference = None
+        self.pending_design_brief = None
         self.pending_pin_pdf = None
         self.pending_package_pdf = None
         self.pending_pin_package = None
         self.ai_api_key = os.environ.get('OPENAI_API_KEY', '').strip()
-        self.ai_model = pdf_ai.DEFAULT_MODEL
+        self.ai_provider = 'openai'
+        self.ai_model = pdf_ai.PROVIDERS[self.ai_provider]['model']
+        self.ai_base = pdf_ai.PROVIDERS[self.ai_provider]['base']
+        self.ai_settings_path = ai_settings_path
+        self.ai_saved = None
+        self.ai_settings_error = ''
+        try:
+            saved_ai = pdf_ai_settings.load(ai_settings_path)
+            if saved_ai and saved_ai['provider'] in pdf_ai.PROVIDERS:
+                self.ai_base = pdf_ai.normalize_base(saved_ai['base'])
+                self.ai_provider, self.ai_model, self.ai_api_key = (
+                    saved_ai['provider'], saved_ai['model'], saved_ai['key'])
+                self.ai_saved = saved_ai
+        except (OSError, ValueError, KeyError, TypeError):
+            self.ai_settings_error = '无法读取当前 Windows 用户的 AI 配置，请重新设置。'
         self.lock = threading.RLock()
         self.library = library_manager.Library(STATE/'library',STATE/'output')
-        history_roots=[('当前工作区',STATE/'output'),('历史验证样例',BASE.parent/'review')]
-        history_roots += [('旧 EXE · '+p.name,p/'workspace/output') for p in (BASE.parent/'EXE').glob('*') if p.is_dir()]
+        history_roots=[('当前工作区',STATE/'output'),('历史验证样例',HISTORY_BASE/'review')]
+        history_roots += [('旧 EXE · '+p.name,p/'workspace/output') for p in (HISTORY_BASE/'EXE').glob('*') if p.is_dir()]
         self.history_catalog=history_catalog.HistoryCatalog(history_roots)
         self.datasheets=datasheet_archive.Archive(STATE/'datasheets')
 
     def save(self):
+        if self.project == core.new_project():
+            return
         self.datasheets.capture(self.project)
         core.atomic_json(STATE / 'last-session.json', self.project)
 
     def snapshot(self):
         self.history.append(copy.deepcopy(self.project))
         self.history = self.history[-30:]
+
+    def match_library_pdf(self, path, source, selection=None, package=None):
+        matches = self.library.matching_pdf(source['sha256'])
+        if package:
+            matches = [(item, project) for item, project in matches
+                       if package.casefold() in {
+                           str(value).casefold() for value in
+                           (item['device'], item['footprint'], project.get('selected_package'),
+                            ((project.get('pcb') or {}).get('spec') or {}).get('package_label'))}]
+        if selection:
+            matches = [(item, project) for item, project in matches if item['id'] == selection]
+            if not matches:
+                raise ValueError('所选器件库版本已变化，请重新导入规格书。')
+        if len(matches) > 1:
+            options = [dict(name=item['id'], label=item['device'] + ' · ' + item['footprint'])
+                       for item, _ in matches]
+            with self.lock:
+                self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
+                                                      options=options, selector='library_item'))
+            raise core.PackageSelectionRequired({}, options=options, selector='library_item')
+        if not matches:
+            return False
+        item, project = matches[0]
+        self.library.design_bytes(item['id'])
+        project['sources'] = [source, *(entry for entry in project.get('sources', [])
+                                       if entry.get('sha256') != source['sha256'])]
+        project['library_category'] = item['category']
+        with self.lock:
+            self.snapshot()
+            self.project = project
+            self.reference = None
+            self.pending_pin_pdf = self.pending_pin_package = self.pending_package_pdf = None
+            self.job['matched_library_item'] = item['id']
+        return True
 
     def view(self):
         with self.lock:
@@ -101,10 +163,21 @@ class Workspace:
             return dict(layout_template=core.layout_rule(self.project),pcb_preview=pcb_preview, pcb_presentation=style, project=self.project, issues=pending, sections=sections,
                         library_categories=library_manager.CATEGORIES, library_suggestion=library_manager.suggest_category(self.project),
                         job=self.job.copy(), reference=self.reference, preview_error=error, environment=self.env,
-                        pdf_ai=dict(configured=bool(self.ai_api_key), model=self.ai_model),
+                        pdf_ai=dict(configured=bool(self.ai_api_key), provider=self.ai_provider,
+                                    providers={key: {'label': value['label'], 'base': value['base'], 'model': value['model']}
+                                               for key, value in pdf_ai.PROVIDERS.items()},
+                                    model=self.ai_model, base=self.ai_base,
+                                    persistent=self.ai_settings_path is not None,
+                                    saved=bool(self.ai_saved and self.ai_saved.get('key')),
+                                    settings_error=self.ai_settings_error,
+                                    datasheets=self.datasheets.list(self.project) if self.project['pins'] else [],
+                                    review_current=bool(self.project.get('ai_pdf_review')) and
+                                    self.project['ai_pdf_review'].get('fingerprint') ==
+                                    pdf_ai.review_fingerprint(pdf_ai.review_values(self.project))),
                         import_recovery=dict(id=self.pending_pin_pdf.parent.name, name=self.pending_pin_pdf.name,
                                              package=self.pending_pin_package) if self.pending_pin_pdf else None,
                         import_package=self.pending_package_pdf and self.pending_package_pdf[1],
+                        pending_design_brief=self.pending_design_brief,
                         model3d_available=self.model3d_available(),model3d_item=getattr(self,'last_model3d_item',None),imported_library_item=getattr(self,'imported_library_item',None))
 
     def model3d_available(self):
@@ -120,8 +193,15 @@ class Workspace:
             try:
                 work(progress)
                 with self.lock:
-                    self.save()
-                    self.job.update(busy=False, message='生成并验证完成' if kind=='build' else '资料已就绪，待生成',progress=100 if kind=='build' else 0)
+                    if kind != 'design-brief':
+                        self.save()
+                    messages = {'build': '生成并验证完成', 'ai-review': 'AI 核对完成', 'import': '资料已就绪，待生成',
+                                'design-brief': '需求已整理，可核对后应用'}
+                    message = '已匹配器件库完整版本' if self.job.get('matched_library_item') else messages[kind]
+                    self.job.update(busy=False, message=message, progress=100 if kind=='build' else 0)
+            except core.PackageSelectionRequired:
+                with self.lock:
+                    self.job.update(busy=False, message='请选择规格书封装版本', error='', progress=0)
             except Exception as exc:
                 with self.lock:
                     error = str(exc)
@@ -139,6 +219,77 @@ class Workspace:
             action = data['action']
             if self.job['busy']:
                 raise ValueError('当前任务正在处理，请稍候')
+            if action == 'design-brief-analyze':
+                if not self.ai_api_key or data.get('send_pdf') is not True or data.get('base') != self.ai_base:
+                    raise ValueError('请先配置 AI 并确认向当前接口提交资料。')
+                instructions = str(data.get('instructions') or '').strip()
+                if not 1 <= len(instructions) <= 10000:
+                    raise ValueError('请填写 1～10000 字的生成需求。')
+                project = copy.deepcopy(self.project)
+                endpoint = self.ai_api_key, self.ai_model, self.ai_base, self.ai_provider
+                records = design_brief.uploads(data.get('files', []))
+                self.pending_design_brief = None
+                self.design_brief_candidates = {}
+                self.design_brief_pdfs = []
+
+                def analyze_brief(progress):
+                    progress('AI 正在对照资料、参考图和生成需求…')
+                    result = design_brief.analyze(instructions, records, project, *endpoint)
+                    candidates = {}
+                    if not project['pins']:
+                        from standard_smd import reviewed_pdf_project
+                        for name, raw, mime in records:
+                            if mime != 'application/pdf':
+                                continue
+                            folder = STATE / 'imports' / uuid.uuid4().hex
+                            folder.mkdir(parents=True)
+                            source = folder / name
+                            source.write_bytes(raw)
+                            try:
+                                baseline = reviewed_pdf_project(source)
+                            except core.PackageSelectionRequired:
+                                continue
+                            if baseline:
+                                pcb_workflow.review_imported_parameters(baseline, baseline['sources'][0]['sha256'])
+                                candidates.setdefault(baseline['device'], baseline)
+                    with self.lock:
+                        self.design_brief_candidates = candidates
+                        self.design_brief_pdfs = [(name, raw) for name, raw, mime in records if mime == 'application/pdf']
+                        self.pending_design_brief = dict(id=uuid.uuid4().hex, result=result,
+                            files=[name for name,_,_ in records], instructions=instructions,
+                            candidates=sorted(candidates),
+                            fingerprint=model3d_pipeline.fingerprint(project))
+
+                self.start(analyze_brief, kind='design-brief')
+                return self.view()
+            if action == 'design-brief-apply':
+                pending = self.pending_design_brief
+                if (not pending or data.get('id') != pending['id']
+                        or model3d_pipeline.fingerprint(self.project) != pending['fingerprint']):
+                    raise ValueError('当前项目已变化，请重新整理生成需求。')
+                plan = design_brief.validate(data.get('plan'))
+                source = self.project
+                selection = data.get('device')
+                if selection:
+                    source = self.design_brief_candidates.get(selection)
+                    if not source:
+                        raise ValueError('请选择当前资料里已核对的器件。')
+                if not source['pins']:
+                    raise ValueError('请先导入基准规格书取得引脚和封装参数，再应用需求。')
+                candidate = design_brief.arranged(source, plan, self.env)
+                candidate['design_brief'].update(instructions=pending['instructions'], files=pending['files'])
+                if candidate['device']:
+                    original = {source['sha256'] for source in candidate['sources']}
+                    for name, raw in self.design_brief_pdfs:
+                        if hashlib.sha256(raw).hexdigest() not in original:
+                            self.datasheets.attach(candidate, raw, name, 'design_brief', 'reference')
+                self.snapshot()
+                self.project = candidate
+                self.pending_design_brief = None
+                self.design_brief_candidates = {}
+                self.design_brief_pdfs = []
+                self.save()
+                return self.view()
             if action=='datasheet-attach':
                 if data.get('history'):
                     project=self.history_catalog.get(data['id'])
@@ -150,42 +301,143 @@ class Workspace:
                 self.datasheet_backfill=self.datasheets.backfill(self.library,self.history_catalog)
                 return self.view()
             if action in ('pdf-ai-config', 'pdf-ai-test'):
+                provider = str(data.get('provider', self.ai_provider))
+                if provider not in pdf_ai.PROVIDERS:
+                    raise ValueError('请选择支持的 AI 服务类型。')
                 model = str(data.get('model', self.ai_model)).strip()
-                key = str(data.get('key', '')).strip() or self.ai_api_key
-                if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', model):
-                    raise ValueError('请输入有效的 OpenAI 模型 ID。')
+                provider_changed = provider != self.ai_provider
+                provider_base = pdf_ai.PROVIDERS[provider]['base']
+                submitted_base = str(data.get('base', provider_base if provider_changed else self.ai_base))
+                api_base = pdf_ai.normalize_base(submitted_base)
+                key = str(data.get('key', '')).strip() or (
+                    self.ai_api_key if provider == self.ai_provider and api_base == self.ai_base else '')
+                if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}', model):
+                    raise ValueError('请输入有效的模型 ID。')
+                if not key:
+                    raise ValueError('请为当前 AI 服务输入对应的 API 密钥。')
                 if key and not re.fullmatch(r'[!-~]{1,1024}', key):
                     raise ValueError('API 密钥格式有误，请检查是否包含空格。')
                 if action == 'pdf-ai-test':
-                    pdf_ai.test_connection(key, model)
-                self.ai_api_key, self.ai_model = key, model
+                    pdf_ai.test_connection(key, model, api_base, provider)
+                settings = dict(provider=provider, model=model, base=api_base, key=key)
+                try:
+                    if self.ai_settings_path is not None:
+                        # Applying an unchanged form should keep the encrypted config intact.
+                        if self.ai_saved != settings or not self.ai_settings_path.is_file():
+                            pdf_ai_settings.save(self.ai_settings_path, settings)
+                        self.ai_saved = settings
+                except OSError:
+                    raise ValueError('Windows AI 配置保存失败，请检查当前用户的本机配置目录。') from None
+                self.ai_api_key, self.ai_model, self.ai_base, self.ai_provider = key, model, api_base, provider
+                self.ai_settings_error = ''
                 return self.view()
-            if action == 'import-pdf-ai':
-                path = self.pending_pin_pdf
-                if not path or data.get('id') != path.parent.name:
-                    raise ValueError('待补录 PDF 已变化，请从当前页面继续。')
-                if data.get('send_pdf') is not True:
-                    raise ValueError('请先确认发送本次 PDF 给 OpenAI。')
+            if action in ('import-pdf-ai', 'upload-pdf-ai', 'review-pdf-ai', 'select-pdf-ai-package'):
+                if data.get('send_pdf') is not True or data.get('base', pdf_ai.API_BASE) != self.ai_base:
+                    raise ValueError('请先确认发送本次 PDF 到当前配置的 AI 接口。')
                 if not self.ai_api_key:
-                    raise ValueError('请先在「AI PDF 设置」配置 OpenAI API 密钥。')
-                package, key, model = self.pending_pin_package, self.ai_api_key, self.ai_model
+                    raise ValueError('请先在「AI PDF 设置」配置 API 密钥。')
+                key, model, api_base, provider = self.ai_api_key, self.ai_model, self.ai_base, self.ai_provider
+                if action == 'review-pdf-ai':
+                    digest = data.get('sha256')
+                    record = next((item for item in self.datasheets.list(self.project)
+                                   if item['sha256'] == digest and item['available']), None)
+                    if not self.project['pins'] or not record:
+                        raise ValueError('请先为当前器件关联并选择原版 PDF 规格书。')
+                    values = pdf_ai.review_values(self.project)
+
+                    def review_work(progress):
+                        progress('AI 正在对照规格书和当前器件参数…')
+                        checks = pdf_ai.review(self.datasheets.pdf(digest), values, key, model, api_base, provider)
+                        with self.lock:
+                            self.project['ai_pdf_review'] = dict(
+                                sha256=digest, name=record['name'], model=model,
+                                fingerprint=pdf_ai.review_fingerprint(values), findings=checks)
+
+                    self.start(review_work, kind='ai-review')
+                    return self.view()
+
+                package = str(data.get('package') or '').strip()
+                if len(package) > 100 or re.search(r'[\x00-\x1f]', package):
+                    raise ValueError('请填写规格书中的封装代号，最多 100 个字符。')
+                if action == 'select-pdf-ai-package':
+                    if not self.pending_package_pdf:
+                        raise ValueError('没有待选择封装的 PDF')
+                    path, choices = self.pending_package_pdf
+                    if (choices['selector'] != 'ai-package' or data.get('id') != choices['id']
+                            or package not in {option['name'] for option in choices['options']}):
+                        raise ValueError('封装选项已变化，请从当前页面选择')
+                    self.pending_package_pdf = None
+                    self.pending_pin_pdf, self.pending_pin_package = path, package
+                elif action == 'upload-pdf-ai':
+                    name = Path(data['name'].replace('\\', '/')).name
+                    raw = base64.b64decode(data['content'], validate=True)
+                    if Path(name).suffix.lower() != '.pdf' or not raw.startswith(b'%PDF-') or len(raw) > pdf_ai.MAX_PDF_BYTES:
+                        raise ValueError('请选择 45 MB 以内的 PDF 规格书。')
+                    folder = STATE / 'imports' / uuid.uuid4().hex
+                    folder.mkdir(parents=True)
+                    path = folder / name
+                    path.write_bytes(raw)
+                    self.pending_package_pdf = None
+                    self.pending_pin_pdf, self.pending_pin_package = path, package
+                else:
+                    path = self.pending_pin_pdf
+                    if not path or data.get('id') != path.parent.name:
+                        raise ValueError('待补录 PDF 已变化，请从当前页面继续。')
+                    package = package or self.pending_pin_package
 
                 def work(progress):
-                    progress('正在通过 OpenAI 读取规格书引脚及尺寸线索…')
-                    result = pdf_ai.extract(path, key, model, package)
-                    source = core.source_record(path)
+                    progress('正在核对规格书版本及可用模板…')
+                    try:
+                        from standard_smd import reviewed_pdf_project
+                        from gd5f1gm7 import EXPOSED_PIN, PDF_SHA256, local_pins, select
+                        from reviewed_ic import lock_import_package
+                        source = core.source_record(path)
+                        selected_package = lock_import_package(source['sha256'], package)
+                        if source['sha256'] == PDF_SHA256:
+                            select(package)
+                        verified = reviewed_pdf_project(path, package or None)
+                        if verified:
+                            pcb_workflow.review_imported_parameters(verified, verified['sources'][0]['sha256'])
+                            with self.lock:
+                                self.snapshot()
+                                self.project = verified
+                                self.reference = None
+                                self.pending_pin_pdf = self.pending_pin_package = self.pending_package_pdf = None
+                            return
+                        if source['sha256'] != PDF_SHA256 and self.match_library_pdf(path, source, package=selected_package):
+                            return
+                        progress('AI 正在提取引脚、PCB 焊盘与 3D 机械参数…')
+                        result = pdf_ai.extract(path, key, model, selected_package, api_base, provider)
+                        from reviewed_ic import ULN2803AT_SHA256, profile as reviewed_profile
+                        if source['sha256'] == ULN2803AT_SHA256:
+                            result['pins'] = reviewed_profile(path, source['sha256'], result['package'])['pins']
+                        if source['sha256'] == PDF_SHA256:
+                            checked = local_pins(path, package)
+                            found = {pin['id'] for pin in result['pins']}
+                            expected = {pin['id'] for pin in checked}
+                            if found not in (expected, expected-{EXPOSED_PIN[0]}):
+                                raise ValueError('AI 提取的脚号与规格书第 6 页不一致，可用「导入资料」读取已核对的版本')
+                            result['pins'] = checked
+                            result['expected_count'] = len(checked)
+                    except core.PackageSelectionRequired as exc:
+                        if exc.selector == 'library_item':
+                            raise
+                        with self.lock:
+                            self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
+                                                                 options=exc.options, selector='ai-package'))
+                        raise
                     project = core.new_project()
                     project.update(device=result['device'], expected_count=result['expected_count'],
                                    pins=result['pins'], sources=[source], ai_extraction=source['sha256'])
-                    if package or result['package']:
-                        project['selected_package'] = package or result['package']
-                    core.auto_layout(project)
-                    pcb = pcb_workflow.inspect_pdf(path, result['pins'], package=package or None)
+                    if selected_package or result['package']:
+                        project['selected_package'] = selected_package or result['package']
+                    if not all(pin['side'] for pin in project['pins']):
+                        core.auto_layout(project)
+                    pcb = pcb_workflow.inspect_pdf(path, result['pins'], package=project.get('selected_package'))
                     if pcb.get('device'):
                         project['device'] = pcb['device']
                     if pcb.get('spec'):
-                        from polygon_smd import with_rounded_pads
-                        pcb['spec'] = with_rounded_pads(pcb['spec'])
+                        pcb['spec'] = pcb_workflow.prepare_build_spec(pcb['spec'])
                         pcb['notes'] = pcb['spec'].get('notes', pcb.get('notes', []))
                         project['footprint'] = pcb['spec']['name']
                     pcb['confirmed'] = False
@@ -195,6 +447,13 @@ class Workspace:
                         for row in result['dimensions']
                     )
                     project['pcb'] = pcb
+                    if source['sha256'] == PDF_SHA256:
+                        project['reviewed'].extend(item['key'] for item in core.issues(project)
+                                                   if item['key'].startswith(('coverage:', 'ai-extraction:')))
+                    pcb_workflow.review_imported_parameters(project, source['sha256'])
+                    if source['sha256'] != PDF_SHA256 or not pcb.get('spec'):
+                        ai_package_geometry.apply_candidate(project, result)
+                    pcb_workflow.offer_documented_model(project)
                     with self.lock:
                         self.snapshot()
                         self.project = project
@@ -206,13 +465,21 @@ class Workspace:
             elif action in ('import', 'reference', 'import-package'):
                 package = data.get('package')
                 template = data.get('template')
+                library_item = None
                 if action == 'import-package':
                     if not self.pending_package_pdf:
                         raise ValueError('没有待选择封装的 PDF')
                     path, choices = self.pending_package_pdf
                     selection = data.get(choices['selector'])
-                    if data.get('id') != choices['id'] or selection not in {option['name'] for option in choices['options']}:
+                    if (choices['selector'] == 'ai-package' or data.get('id') != choices['id']
+                            or selection not in {option['name'] for option in choices['options']}):
                         raise ValueError('封装选项已变化，请从当前页面选择')
+                    if choices['selector'] == 'template':
+                        template = selection
+                    elif choices['selector'] == 'library_item':
+                        library_item = selection
+                    else:
+                        package = selection
                     suffix = '.pdf'
                 else:
                     suffix = Path(data['name']).suffix.lower()
@@ -248,12 +515,19 @@ class Workspace:
                     if action == 'import':
                         self.pending_package_pdf = None
                     def work(progress):
+                        from reviewed_ic import lock_import_package
+                        selected_package = package
                         if suffix=='.json':
                             project = core.load_project(path)
                             pcb_workflow.enrich_project(project)
                         else:
                             project = None
                             if suffix=='.pdf':
+                                source = core.source_record(path)
+                                selected_package = lock_import_package(source['sha256'], package)
+                                if library_item and self.match_library_pdf(path, core.source_record(path),
+                                                                           selection=library_item):
+                                    return
                                 from standard_smd import reviewed_pdf_project
                                 try:
                                     project = reviewed_pdf_project(path, template)
@@ -262,9 +536,13 @@ class Workspace:
                                         self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
                                                                                options=exc.options, selector=exc.selector))
                                     raise
+                                if project is None and not package:
+                                    from gd5f1gm7 import PDF_SHA256
+                                    if source['sha256'] != PDF_SHA256 and self.match_library_pdf(path, source, package=selected_package):
+                                        return
                             if project is None:
                                 try:
-                                    pins = core.extract_pdf(path,progress,package=package) if suffix=='.pdf' else core.import_csv(path)
+                                    pins = core.extract_pdf(path,progress,package=selected_package) if suffix=='.pdf' else core.import_csv(path)
                                 except core.PackageSelectionRequired as exc:
                                     with self.lock:
                                         self.pending_package_pdf = (path, dict(id=path.parent.name, name=path.name,
@@ -274,7 +552,7 @@ class Workspace:
                                     with self.lock:
                                         self.pending_package_pdf = None
                                         self.pending_pin_pdf = path
-                                        self.pending_pin_package = package
+                                        self.pending_pin_package = selected_package
                                     raise
                                 project = core.new_project()
                                 project.update(device=path.stem.split('_')[0],pins=pins,sources=[core.source_record(path)])
@@ -282,14 +560,14 @@ class Workspace:
                                     project['device'] = recovery_pdf.stem
                                     project['sources'].insert(0, core.source_record(recovery_pdf))
                                     project['expected_count'] = len(pins)
-                                if package:
-                                    project['selected_package'] = package
+                                if selected_package:
+                                    project['selected_package'] = selected_package
                                 project['parts'] = {p.get('part','A'):'导入单元' for p in pins}
                                 if suffix != '.pdf' or not all(p.get('side') for p in pins):
                                     core.auto_layout(project)
                                 if suffix=='.pdf' or recovery_pdf:
                                     progress('正在读取 PCB 尺寸及来源…')
-                                    project['pcb'] = pcb_workflow.inspect_pdf(recovery_pdf or path,pins,package=package)
+                                    project['pcb'] = pcb_workflow.inspect_pdf(recovery_pdf or path,pins,package=selected_package)
                                     if project['pcb'].get('device'):
                                         project['device'] = project['pcb']['device']
                                         project['footprint'] = project['pcb']['footprint']
@@ -311,6 +589,12 @@ class Workspace:
                                 source = next((s for s in project['sources'] if Path(s['path']) == path.resolve()), None)
                                 if source:
                                     pcb_workflow.review_imported_parameters(project, source['sha256'])
+                            pcb_workflow.offer_documented_model(project)
+                            if suffix == '.pdf':
+                                from gd5f1gm7 import PDF_SHA256
+                                if source and source['sha256'] == PDF_SHA256:
+                                    project['reviewed'].extend(item['key'] for item in core.issues(project)
+                                                               if item['key'].startswith('coverage:'))
                         with self.lock:
                             self.snapshot()
                             self.project = project
@@ -324,12 +608,22 @@ class Workspace:
             elif action in ('build','build-all'):
                 project = copy.deepcopy(self.project)
                 env = self.env.copy()
-                if core.issues(project):
-                    raise ValueError('请先处理待核对事项')
+                final_review = data.get('final_pdf_review')
+                if final_review:
+                    digest = final_review.get('sha256')
+                    record = next((item for item in self.datasheets.list(project)
+                                   if item['sha256'] == digest and item['available']), None)
+                    if not self.ai_api_key or not record or final_review.get('base') != self.ai_base:
+                        raise ValueError('AI 接口或规格书关联已变化，请重新确认最终核对')
+                    review_endpoint = (self.ai_api_key, self.ai_model, self.ai_base, self.ai_provider)
+                pending = core.issues(project)
+                if pending:
+                    raise ValueError(pending[0]['text'])
                 if action=='build-all':
                     spec = pcb_workflow.prepare_build_spec(pcb_workflow.check(project))
                     project['pcb']['spec'] = spec
                     project['pcb']['notes'] = spec.get('notes', project['pcb'].get('notes', []))
+                    pcb_workflow.offer_documented_model(project)
                 if action=='build-all' and (project.get('model3d') or {}).get('enabled'):
                     options = project['model3d']
                     model3d_pipeline.plan(project['pcb']['spec'],options)
@@ -352,6 +646,17 @@ class Workspace:
                             shutil.make_archive(result['directory'],'zip',result['directory'])
                     except (ValueError,OSError,KeyError) as exc:
                         result['library_error']='库文件已生成，入库未完成：'+str(exc)
+                    review_record = None
+                    if final_review:
+                        progress('AI 正在对照原规格书和最终回读结果…')
+                        review_project = dict(project, generated=result, model3d_generated=result.get('model3d'))
+                        values = pdf_ai.review_values(review_project)
+                        try:
+                            findings = pdf_ai.review(self.datasheets.pdf(digest), values, *review_endpoint)
+                            review_record = dict(sha256=digest, name=record['name'], model=review_endpoint[1],
+                                                 fingerprint=pdf_ai.review_fingerprint(values), findings=findings)
+                        except (ValueError,OSError) as exc:
+                            result['ai_review_error'] = str(exc)
                     with self.lock:
                         if action=='build-all':
                             self.project['pcb'] = project['pcb']
@@ -361,10 +666,17 @@ class Workspace:
                                 self.project['model3d_generated'] = result['model3d']
                             else:
                                 self.project.pop('model3d_generated', None)
+                        if review_record:
+                            self.project['ai_pdf_review'] = review_record
+                            self.job['ai_final_review'] = True
                 self.start(work,kind='build',retry_action=action)
             elif action=='model3d-build':
                 item_id=data.get('id')
                 project=self.library.project(item_id) if item_id else copy.deepcopy(self.project)
+                from reviewed_ic import import_findings
+                blocker = next((message for _, message, blocking in import_findings(project) if blocking), None)
+                if blocker:
+                    raise ValueError(blocker)
                 options=data['options'];spec=(project.get('pcb') or {}).get('spec')
                 if not spec:raise ValueError('请先补齐 PCB 机械参数，再生成 3D')
                 model3d_pipeline.plan(spec,options)
@@ -416,7 +728,10 @@ class Workspace:
                 if action=='new':
                     candidate = core.new_project()
                 elif action=='resume':
-                    candidate = core.load_project(STATE/'last-session.json')
+                    last_session = STATE/'last-session.json'
+                    if not last_session.is_file():
+                        raise ValueError('暂无已保存的项目。请先导入资料或打开器件。')
+                    candidate = core.load_project(last_session)
                     pcb_workflow.enrich_project(candidate)
                 elif action=='demo':
                     path = BASE/'examples'/'GC4693_ballmap.csv'
@@ -509,13 +824,13 @@ class Workspace:
                 if action in ('new', 'resume', 'demo', 'library-open'):
                     self.pending_pin_pdf = None
                     self.pending_package_pdf = None
-            if action not in ('import','import-package','reference','build','build-all','model3d-build'):
+            if action not in ('import','import-package','select-pdf-ai-package','reference','build','build-all','model3d-build'):
                 self.job = dict(busy=False,message='资料已就绪，待生成' if self.project['pins'] else '准备就绪',error='',progress=0)
             return self.view()
 
 
 def serve(port=8765, open_browser=True):
-    workspace = Workspace()
+    workspace = Workspace(ai_settings_path=pdf_ai_settings.user_path())
     token = secrets.token_urlsafe(24)
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -533,7 +848,7 @@ def serve(port=8765, open_browser=True):
         def do_GET(self):
             url=urlsplit(self.path);query=parse_qs(url.query)
             if self.path=='/health':
-                self.reply({'application':'symbol-studio','pcb_unit_validation':3,'pcb_drawing_validation':2,'pcb_orientation_validation':1})
+                self.reply({'application':'symbol-studio','workspace_id':workspace_id(),'pcb_unit_validation':3,'pcb_drawing_validation':2,'pcb_orientation_validation':1})
             elif self.path=='/':
                 raw = (BASE/'web'/'index.html').read_text(encoding='utf-8').replace('__TOKEN__',token).encode('utf-8')
                 self.send_response(200)
@@ -548,7 +863,7 @@ def serve(port=8765, open_browser=True):
                 self.send_header('Cache-Control','no-store')
                 self.end_headers()
                 self.wfile.write(raw)
-            elif url.path in ('/library.js','/library.css','/model3d.js','/history.js','/datasheets.js'):
+            elif url.path in ('/library.js','/library.css','/model3d.js','/history.js','/datasheets.js','/design-brief.js'):
                 raw=(BASE/'web'/url.path[1:]).read_bytes()
                 self.send_response(200)
                 self.send_header('Content-Type','text/javascript; charset=utf-8' if url.path.endswith('.js') else 'text/css; charset=utf-8')
@@ -579,11 +894,20 @@ def serve(port=8765, open_browser=True):
                             self.send_response(200);self.send_header('Content-Type','application/zip')
                             self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
                         if url.path=='/api/library':
-                            items=workspace.library.list()
-                            for i in items:i['datasheets']=workspace.datasheets.list(workspace.library.project(i['id']))
+                            from catalogue_cache import current_items
+                            items=current_items(workspace.library,workspace.datasheets,
+                                                refresh=query.get('refresh')==['1'])
+                            extra={}
+                            if os.environ.get('SYMBOL_RUST_CATALOG')=='1':
+                                import subprocess
+                                try:
+                                    from catalog_index import native_ids
+                                    extra['preferred_ids']=native_ids(items,timeout=2)
+                                except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+                                    extra['catalog_fallback']=True
                             self.reply(dict(items=items,categories=library_manager.CATEGORIES,
                                 library_path=str(workspace.library.root),
-                                scan=getattr(workspace,'library_scan',None)));return
+                                scan=getattr(workspace,'library_scan',None),**extra));return
                         item_id=query.get('id',[''])[0]
                         if url.path=='/api/library/item':self.reply(workspace.library.detail(item_id));return
                         if url.path=='/api/library/mesh':self.reply(workspace.library.model_mesh(item_id));return
@@ -648,8 +972,17 @@ def serve(port=8765, open_browser=True):
                 self.reply(workspace.action(data))
             except Exception as exc:
                 self.reply({'error':str(exc)},400)
+    class LocalServer(ThreadingHTTPServer):
+        if sys.platform == 'win32':
+            allow_reuse_address = False
+
+        def server_bind(self):
+            if sys.platform == 'win32':
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
     try:
-        server = ThreadingHTTPServer(('127.0.0.1',port),Handler)
+        server = LocalServer(('127.0.0.1',port),Handler)
     except OSError:
         from urllib.request import urlopen
         try:

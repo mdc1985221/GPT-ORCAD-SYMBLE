@@ -3,8 +3,8 @@ let libraryData=null,librarySelected=null,libraryDetail=null,libraryCategory='',
 let libraryFetch=0,libraryListFetch=0,libraryVersions='preferred';
 // Version-scoped inventory helpers. Never infer a deliverable from a sibling version.
 function assetFlags(item){
- const names=(item?.files||[]).map(f=>String(f.path||'').toLowerCase());
- return {olb:names.some(n=>n.endsWith('.olb')),pcb:names.some(n=>/\.(psm|pad|ssm)$/.test(n)),
+ const names=(item?.files||[]).filter(f=>!(item?.missing_files||[]).includes(f.path)).map(f=>String(f.path||'').toLowerCase());
+ return {olb:names.some(n=>n.endsWith('.olb')),pcb:names.some(n=>n.endsWith('.psm'))&&names.some(n=>n.endsWith('.pad')),
          step:names.some(n=>n.endsWith('.step')),dra:names.some(n=>n.endsWith('.dra'))};
 }
 function statusMarkup(flags,hasPdf){
@@ -30,7 +30,7 @@ function libraryVersionKey(item){
  return JSON.stringify([item.manufacturer,item.device,item.footprint,item.pins,item.parts].map(normalizeIdentity));
 }
 function versionScore(item){
- const extensions=new Set((item.files||[]).map(file=>String(file.path).split('.').pop().toLowerCase()));
+ const extensions=new Set((item.files||[]).filter(f=>!(item.missing_files||[]).includes(f.path)).map(file=>String(file.path).split('.').pop().toLowerCase()));
  const olb=item.files?extensions.has('olb'):item.symbol!==false;
  const pcb=item.files?extensions.has('psm')&&extensions.has('pad'):!!item.pcb;
  const step=item.files?extensions.has('step'):item.model3d_status==='generated';
@@ -44,17 +44,31 @@ function preferredLibraryItems(items,keyFor=libraryVersionKey){
  }
  return [...groups.values()];
 }
-function displayedLibraryItems(){return libraryVersions==='all'?libraryData.items:preferredLibraryItems(libraryData.items)}
+function checkedLibraryPreference(data){
+ const expected=preferredLibraryItems(data.items);
+ const ids=data.preferred_ids;
+ if(!Array.isArray(ids)||ids.length!==expected.length||expected.some((item,i)=>item.id!==ids[i]))return expected;
+ const byId=new Map(data.items.map(item=>[item.id,item]));
+ return ids.map(id=>byId.get(id));
+}
+function displayedLibraryItems(){return libraryVersions==='all'?libraryData.items:checkedLibraryPreference(libraryData)}
 function libraryOptions(value){return (state?.library_categories||[]).map(c=>`<option value="${c.id}" ${c.id===value?'selected':''}>${esc(c.label)}</option>`).join('')}
-async function libraryPage(){
+async function openMatchedLibrary(id){
+ libraryCategory='';librarySearch='';librarySelected=id;
+ await libraryPage(id);
+}
+async function libraryPage(matchedId){
  ++libraryFetch;document.body.classList.add('library-mode');location.hash='library';$('nav-library').classList.add('active');$('nav-editor').classList.remove('active');
- $('catalog').innerHTML=`<div class="catalog-bar"><h1>器件库</h1><p>分类保存 · 预览已生成版本 · 直接用于 Cadence</p><span class="spacer"></span><button onclick="editorPage()">返回编辑</button><button onclick="scanLibrary()">收录历史结果</button></div><div class="catalog-location" role="status"><strong id="library-location-count">正在读取器件库…</strong><code id="library-location-path"></code></div><div class="catalog-toolbar"><span>当前器件入库分类</span><select id="library-build-category" onchange="act({action:'library-category',category:this.value})">${libraryOptions(state?.project.library_category||state?.library_suggestion||'other')}</select><button id="library-add-current" onclick="addCurrentLibrary()">收录当前结果</button><span class="catalog-muted">验证通过后自动入库，分类可修改</span></div><div class="catalog-grid"><aside class="catalog-categories" id="library-categories"></aside><section class="catalog-items"><input class="catalog-search" id="library-search" placeholder="搜索器件、封装…" value="${esc(librarySearch)}" oninput="librarySearch=this.value;renderLibraryList()"><select id="library-versions" class="catalog-classify" aria-label="器件版本"><option value="preferred">优先完整版本（去重）</option><option value="all">全部版本</option></select><div id="library-version-count" class="catalog-muted"></div><div id="library-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择器件，查看符号、PCB 和库路径</div></section></div>`;
+ $('catalog').innerHTML=`<div class="catalog-bar"><h1>器件库</h1><p>分类保存 · 预览已生成版本 · 直接用于 Cadence</p><span class="spacer"></span><button onclick="editorPage()">返回编辑</button><button onclick="loadLibrary(null,true)">刷新器件库</button><button onclick="scanLibrary()">收录历史结果</button></div><div class="catalog-location" role="status"><strong id="library-location-count">正在读取器件库…</strong><code id="library-location-path"></code></div><div class="catalog-toolbar"><span>当前器件入库分类</span><select id="library-build-category" onchange="act({action:'library-category',category:this.value})">${libraryOptions(state?.project.library_category||state?.library_suggestion||'other')}</select><button id="library-add-current" onclick="addCurrentLibrary()">收录当前结果</button><span class="catalog-muted">验证通过后自动入库，分类可修改</span></div><div class="catalog-grid"><aside class="catalog-categories" id="library-categories"></aside><section class="catalog-items"><input class="catalog-search" id="library-search" placeholder="型号、厂家、封装、35P、PDF…" value="${esc(librarySearch)}" oninput="librarySearch=this.value;renderLibraryList()" type="search" aria-label="搜索器件库"><select id="library-versions" class="catalog-classify" aria-label="器件版本"><option value="preferred">优先完整版本（去重）</option><option value="all">全部版本</option></select><div id="library-version-count" class="catalog-muted"></div><div id="library-list"></div></section><section class="catalog-detail" id="library-detail"><div class="catalog-empty">选择器件，查看符号、PCB 和库路径</div></section></div>`;
  $('library-versions').value=libraryVersions;$('library-versions').onchange=e=>{libraryVersions=e.target.value;renderLibraryList()};
  $('library-add-current').disabled=!state?.project.generated?.olb||state.job.busy;
- await loadLibrary();
+ await loadLibrary(matchedId);
 }
 function editorPage(hash=''){++libraryFetch;++libraryListFetch;document.body.classList.remove('library-mode');$('nav-library').classList.remove('active');$('nav-editor').classList.add('active');location.hash=hash;if(hash==='#pcb')pcbTab();else tab(false)}
-async function loadLibrary(){const ticket=++libraryListFetch,selection=libraryFetch;try{const data=await api('/api/library');if(ticket!==libraryListFetch||!$('library-list'))return;libraryData=data;
+async function loadLibrary(matchedId,refresh=false){const ticket=++libraryListFetch,selection=libraryFetch;try{const data=await api(refresh?'/api/library?refresh=1':'/api/library');if(ticket!==libraryListFetch||!$('library-list'))return;libraryData=data;
+ if(matchedId&&data.items.some(item=>item.id===matchedId)&&!displayedLibraryItems().some(item=>item.id===matchedId)){
+  libraryVersions='all';$('library-versions').value=libraryVersions;
+ }
  $('library-location-count').textContent='当前库 · '+data.items.length+' 条版本记录';
  $('library-location-path').textContent=data.library_path||'';
  if($('library-add-current'))$('library-add-current').disabled=!state?.project.generated?.olb||state.job.busy;if($('library-build-category')&&document.activeElement!==$('library-build-category'))$('library-build-category').value=state.project.library_category||state.library_suggestion;renderLibraryList();if(selection!==libraryFetch)return;if(librarySelected&&libraryData.items.some(i=>i.id===librarySelected))await selectLibrary(librarySelected);else if(libraryData.items.length&&!libraryCategory&&!librarySearch.trim())await selectLibrary(displayedLibraryItems()[0].id);else if(libraryData.items.length)$('library-detail').innerHTML='<div class="catalog-empty">请选择筛选结果中的器件</div>';else $('library-detail').innerHTML='<div class="catalog-empty"><strong>还没有收录器件</strong>生成并验证后会自动入库。<br>已有生成记录可点击“收录历史结果”。</div>'}catch(e){
@@ -62,20 +76,57 @@ async function loadLibrary(){const ticket=++libraryListFetch,selection=libraryFe
  if(!$('library-location-path').textContent)$('library-location-count').textContent='器件库读取失败';
  toast(e.message);
  }}
+function libraryMatches(item,query){
+ const norm=v=>String(v??'').normalize('NFKC').toLowerCase().replace(/[\s_.\-]+/g,'');
+ const fields=[item.device,item.footprint,item.manufacturer,item.category_label,item.id,
+   ...(item.datasheets||[]).map(d=>d.name),...(item.files||[]).map(f=>f.path)].map(norm);
+ return query.trim().split(/\s+/).every(term=>{
+   const pin=term.match(/^(\d+)(?:p|pin|脚)$/i);
+   if(pin)return Number(pin[1])===Number(item.pins);
+   if(term==='缺资料')return !(item.datasheets||[]).some(d=>d.available);
+   if(term==='缺文件')return !!item.missing_files?.length;
+   return fields.some(f=>f.includes(norm(term)));
+ });
+}
 function renderLibraryList(){
  if(!libraryData||!$('library-list'))return;
- const visibleItems=displayedLibraryItems();$('library-version-count').textContent=libraryVersions==='all'?`全部 ${visibleItems.length} 个版本`:`显示 ${visibleItems.length} 个器件 · 折叠 ${libraryData.items.length-visibleItems.length} 个旧版本`;
- const count=id=>visibleItems.filter(i=>!id||i.category===id).length;
+ const visibleItems=displayedLibraryItems();
+ const matches=visibleItems.filter(i=>libraryMatches(i,librarySearch));
+ const items=matches.filter(i=>!libraryCategory||i.category===libraryCategory);
+ const folded=libraryData.items.length-visibleItems.length;
+ $('library-version-count').textContent='匹配 '+items.length+' / '+visibleItems.length+(folded?' · 折叠 '+folded+' 个旧版本':' · 全部版本');
+ const count=id=>matches.filter(i=>!id||i.category===id).length;
  $('library-categories').innerHTML=[{id:'',label:'全部器件'},...libraryData.categories].map(c=>`<button class="${libraryCategory===c.id?'selected':''}" data-library-category="${c.id}">${esc(c.label)}<small>${count(c.id)}</small></button>`).join('');
  $('library-categories').querySelectorAll('button').forEach(b=>b.onclick=()=>{libraryCategory=b.dataset.libraryCategory;renderLibraryList()});
- const term=librarySearch.trim().toLowerCase(),items=visibleItems.filter(i=>(!libraryCategory||i.category===libraryCategory)&&`${i.device} ${i.footprint}`.toLowerCase().includes(term));
  if(librarySelected&&!items.some(i=>i.id===librarySelected)){++libraryFetch;librarySelected=null;libraryDetail=null;$('library-preview')?._disposeModel?.();$('library-detail').innerHTML='<div class="catalog-empty">请选择筛选结果中的器件</div>'}
- $('library-list').innerHTML=items.map(i=>`<article class="catalog-card ${librarySelected===i.id?'selected':''}" data-library-item="${i.id}"><h3>${esc(i.device)}</h3><p>${esc(i.footprint)} · ${i.pins} PIN · ${i.parts} PART</p><div class="catalog-tags">${i.datasheets?.some(d=>d.available)?'<span class="catalog-tag">规格书 ✓</span>':'<span class="catalog-tag pending">待补规格书</span>'}<span class="catalog-tag">OLB ✓</span>${i.pcb?'<span class="catalog-tag">PCB ✓</span>':'<span class="catalog-tag pending">PCB 待生成</span>'}${i.model3d_status==='generated'?'<span class="catalog-tag">3D ✓</span>':'<span class="catalog-tag pending">3D 待生成</span>'}</div><div class="catalog-muted">${esc(i.category_label)} · ${new Date(i.created).toLocaleDateString()} · ${i.id.slice(0,6)}</div></article>`).join('')||'<div class="catalog-empty">没有符合条件的器件</div>';
+ $('library-list').innerHTML=items.map(i=>`<article class="catalog-card ${librarySelected===i.id?'selected':''}" data-library-item="${i.id}"><h3>${esc(i.device)}</h3><p>${esc(i.footprint)} · ${i.pins} PIN · ${i.parts} PART</p><div class="catalog-tags">${statusMarkup(assetFlags(i),i.datasheets?.some(d=>d.available))}${i.missing_files?.length?'<span class="catalog-tag pending">缺文件 '+i.missing_files.length+'</span>':''}</div><div class="catalog-muted">${esc(i.category_label)} · ${new Date(i.created).toLocaleDateString()} · ${i.id.slice(0,6)}</div></article>`).join('')||'<div class="catalog-empty">没有匹配项。可清除筛选或切换至全部版本。</div>';
  $('library-list').querySelectorAll('[data-library-item]').forEach(c=>c.onclick=()=>selectLibrary(c.dataset.libraryItem));
 }
+// Direct links can point outside the current search, for example from an older version ID.
+function libraryFiltersForTarget(item,query,category){
+ return {
+  search:libraryMatches(item,query)?query:(item.device||''),
+  category:category===item.category?category:''
+ };
+}
 async function selectLibrary(id){
+ const selected=libraryData.items.find(i=>i.id===id);
+ if(!selected)return;
+ const filters=libraryFiltersForTarget(selected,librarySearch,libraryCategory);
+ if(filters.search!==librarySearch){
+  librarySearch=filters.search;
+  $('library-search').value=librarySearch;
+ }
+ libraryCategory=filters.category;
  if(libraryVersions!=='all'&&!preferredLibraryItems(libraryData.items).some(i=>i.id===id)){libraryVersions='all';if($('library-versions'))$('library-versions').value='all'}
- const request=++libraryFetch;librarySelected=id;libraryDetail=null;$('library-preview')?._disposeModel?.();renderLibraryList();const selected=libraryData.items.find(i=>i.id===id);$('library-detail').innerHTML=`<h2>${esc(selected?.device||'器件')}</h2><div class="catalog-empty">正在加载所选版本…</div>`;
+ const request=++libraryFetch;
+ librarySelected=id;
+ libraryDetail=null;
+ $('library-preview')?._disposeModel?.();
+ renderLibraryList();
+ if(librarySelected!==id)return;
+ $('library-list').querySelector('.catalog-card.selected')?.scrollIntoView({block:'nearest'});
+ $('library-detail').innerHTML=`<h2>${esc(selected.device||'器件')}</h2><div class="catalog-empty">正在加载所选版本…</div>`;
  try{const item=await api('/api/library/item?id='+encodeURIComponent(id));if(request!==libraryFetch||librarySelected!==id||!$('library-list'))return;if(item.id!==id)throw Error('返回的器件版本不一致，请刷新重试');libraryDetail=item;libraryPart=item.sections[0]?.part||'A';renderLibraryDetail()}catch(e){if(request!==libraryFetch||!$('library-list'))return;libraryDetail=null;$('library-detail').innerHTML=`<div class="catalog-empty">所选版本加载失败：${esc(e.message)}<br><button id="library-retry">重新加载</button></div>`;$('library-retry').onclick=()=>selectLibrary(id);toast(e.message)}
 }
 function renderLibraryDetail(){

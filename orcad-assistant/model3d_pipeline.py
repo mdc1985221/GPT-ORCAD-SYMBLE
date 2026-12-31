@@ -12,7 +12,7 @@ BASE=Path(__file__).resolve().parent
 
 
 def plan(spec, options):
-    if spec.get('family')=='standard_smd':
+    if spec.get('family')=='standard_smd' and 'standard_recipe' in spec:
         from standard_smd import plan as standard_plan
         return standard_plan(spec,options)
     if spec.get('kind')=='polygon_smd':

@@ -44,7 +44,12 @@ class Archive:
             except (OSError,ValueError) as e:errors.append(str(e))
         return errors
     def list(self,project):
-        with self.lock:records=self._load()['devices'].get(self.key(project),[])
+        with self.lock:devices=self._load()['devices']
+        return self.records(project, devices)
+    def records(self,project,devices):
+        return self.records_for_key(self.key(project), devices)
+    def records_for_key(self,key,devices):
+        records=devices.get(key,[])
         return [dict(r,available=(self.root/'pdf'/(r['sha256']+'.pdf')).is_file()) for r in records]
     def pdf(self,digest):
         if not re.fullmatch('[a-f0-9]{64}',str(digest)):raise ValueError('规格书编号无效')

@@ -1,0 +1,142 @@
+{
+  "device": "CJQ4459A",
+  "footprint": "CJQ4459A_SOP8",
+  "manufacturer": "JSCJ",
+  "category": "transistor",
+  "style": "gullwing",
+  "package": "SOP8_CJQ4459A",
+  "package_label": "SOP8",
+  "single_package_pdf": true,
+  "body": [
+    3.9,
+    4.9
+  ],
+  "body_max": [
+    4.0,
+    5.1
+  ],
+  "model_height": 1.6,
+  "height_min": 1.45,
+  "height_max": 1.75,
+  "height_selection": "documented_range_midpoint",
+  "terminal": {
+    "axis": "x",
+    "overall": 6.0,
+    "width": 0.42,
+    "thickness": 0.21,
+    "foot_length": 0.45,
+    "standoff": 0.175
+  },
+  "land": {
+    "size": [
+      2.2,
+      0.6
+    ],
+    "radius": 0.0254,
+    "mask_expansion": 0.05,
+    "paste_inset": 0.03,
+    "rows": [
+      {
+        "pins": [
+          "1",
+          "2",
+          "3",
+          "4"
+        ],
+        "across": -2.6,
+        "along": [
+          1.905,
+          0.635,
+          -0.635,
+          -1.905
+        ]
+      },
+      {
+        "pins": [
+          "8",
+          "7",
+          "6",
+          "5"
+        ],
+        "across": 2.6,
+        "along": [
+          1.905,
+          0.635,
+          -0.635,
+          -1.905
+        ]
+      }
+    ]
+  },
+  "source": {
+    "file": "CJQ4459A.pdf",
+    "sha256": "a0b6fc2bab9504c3f2fe51bf261de920a8fee38d5b4a6397413e4d38583a281d",
+    "pin_page": 1,
+    "mechanical_page": 6,
+    "land_page": 6
+  },
+  "pins": [
+    [
+      "1",
+      "S",
+      "PASS",
+      "LEFT",
+      30
+    ],
+    [
+      "2",
+      "S",
+      "PASS",
+      "LEFT",
+      60
+    ],
+    [
+      "3",
+      "S",
+      "PASS",
+      "LEFT",
+      90
+    ],
+    [
+      "4",
+      "G",
+      "IN",
+      "LEFT",
+      120
+    ],
+    [
+      "5",
+      "D",
+      "PASS",
+      "RIGHT",
+      120
+    ],
+    [
+      "6",
+      "D",
+      "PASS",
+      "RIGHT",
+      90
+    ],
+    [
+      "7",
+      "D",
+      "PASS",
+      "RIGHT",
+      60
+    ],
+    [
+      "8",
+      "D",
+      "PASS",
+      "RIGHT",
+      30
+    ]
+  ],
+  "frame": [
+    120,
+    160
+  ],
+  "reviewed_needs": [],
+  "notes": "JSCJ Rev. 1.0 p1 等效电路确认 1–3 S、4 G、5–8 D。保留所有独立引脚，原理符号采用两侧分组。p6 机械和参考焊盘 2.20 × 0.60 mm，排距 5.20 mm，脚距 1.27 mm。Place Bound 1.75 mm，STEP 高度取 1.60 mm；阻焊、锡膏和翼形局部形状为预设。"
+}
